@@ -1,0 +1,12 @@
+{
+  "extends": "@workspace/typescript-config/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "types": ["node"],
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "moduleResolution": "node"
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist", "**/*.test.ts"]
+}

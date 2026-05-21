@@ -1,0 +1,31 @@
+{
+  "name": "@workspace/sanity-config",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "deploy-sanity": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "pnpm run build",
+    "lint": "eslint . --max-warnings 0",
+    "test:unit": "vitest run --project unit --coverage"
+  },
+  "dependencies": {
+    "@workspace/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "commander": "catalog:",
+    "typescript": "catalog:"
+  },
+  "devDependencies": {
+    "@workspace/eslint-config": "workspace:*",
+    "@workspace/vitest-config": "workspace:*",
+    "@vitest/coverage-istanbul": "catalog:",
+    "eslint": "catalog:",
+    "vitest": "catalog:"
+  }
+}
