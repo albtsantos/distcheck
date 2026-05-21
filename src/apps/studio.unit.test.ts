@@ -56,6 +56,28 @@ describe("StudioSanityApp", () => {
     )
   })
 
+  it("allows the public asset URL value in generated public assets", async () => {
+    const publicAssetUrl = "https://assets.example.test"
+
+    writeSecretTemplate(appRoot)
+    fs.writeFileSync(
+      path.join(appRoot, ".env"),
+      `APP_ASSETS_URL=${publicAssetUrl}`
+    )
+    fs.writeFileSync(
+      path.join(appRoot, ".open-next", "assets", "_next", "styles.css"),
+      `:root { --asset-url: "${publicAssetUrl}"; }`
+    )
+
+    const result = await new StudioSanityApp().run(
+      createContext(workspaceRoot, appRoot)
+    )
+
+    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
+      []
+    )
+  })
+
   it("blocks server-only Studio secret names in public assets", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
 
@@ -106,8 +128,9 @@ describe("StudioSanityApp", () => {
     expect(JSON.stringify(result)).not.toContain(secretValue)
   })
 
-  it("warns when OpenNext output contains local secret dotfiles", async () => {
+  it("passes when the generated OpenNext server env file is explicitly ignored", async () => {
     writeSecretTemplate(appRoot)
+    writeSanityIgnore(appRoot)
     fs.mkdirSync(
       path.join(
         appRoot,
@@ -137,10 +160,29 @@ describe("StudioSanityApp", () => {
     )
 
     expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
+      []
+    )
+  })
+
+  it("errors when OpenNext output contains an unlisted env dotfile", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+
+    writeSecretTemplate(appRoot)
+    writeSanityIgnore(appRoot)
+    fs.writeFileSync(
+      path.join(appRoot, ".open-next", "assets", "_next", ".env"),
+      ""
+    )
+
+    const result = await new StudioSanityApp().run(
+      createContext(workspaceRoot, appRoot)
+    )
+
+    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
       [
         expect.objectContaining({
           code: "SENSITIVE_DOTFILE_IN_BUILD",
-          severity: "warning"
+          severity: "error"
         })
       ]
     )
@@ -148,6 +190,7 @@ describe("StudioSanityApp", () => {
 
   it("documents the client-visible Studio environment allowlist", () => {
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).toContain("NEXT_PUBLIC_WORKER_ENV")
+    expect(STUDIO_CLIENT_SECRET_ALLOWLIST).toContain("APP_ASSETS_URL")
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).not.toContain("PAYLOAD_SECRET")
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).not.toContain("APP_API_URL")
   })
@@ -174,6 +217,13 @@ function writeSecretTemplate(appRoot: string) {
       "APP_LINKS_URL=",
       "TURBOPUFFER_API_KEY="
     ].join("\n")
+  )
+}
+
+function writeSanityIgnore(appRoot: string) {
+  fs.writeFileSync(
+    path.join(appRoot, ".sanityignore"),
+    "server-functions/default/apps/studio/.env\n"
   )
 }
 

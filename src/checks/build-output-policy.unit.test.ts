@@ -78,6 +78,32 @@ describe("BuildOutputPolicyCheck", () => {
     expect(result.findings).toStrictEqual([])
   })
 
+  it("can resolve the ignore file from the app root", async () => {
+    fs.mkdirSync(path.join(appRoot, "build", "client", "assets"), {
+      recursive: true
+    })
+    fs.writeFileSync(path.join(appRoot, "build", "client", "assets", ".env"), "")
+    fs.writeFileSync(
+      path.join(appRoot, ".sanityignore"),
+      "assets/.env\n"
+    )
+
+    const result = await new BuildOutputPolicyCheck({
+      directory: "build/client",
+      ignoreFile: ".sanityignore",
+      ignoreFileBase: "appRoot",
+      rules: [
+        {
+          code: "SENSITIVE_DOTFILE_IN_BUILD",
+          message: "Sensitive dotfile found.",
+          path: "**/.env"
+        }
+      ]
+    }).run(createContext(workspaceRoot, appRoot))
+
+    expect(result.findings).toStrictEqual([])
+  })
+
   it("passes when no configured policy paths exist", async () => {
     fs.writeFileSync(path.join(appRoot, "build", "client", "index.js"), "")
 

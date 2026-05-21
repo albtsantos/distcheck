@@ -48,6 +48,8 @@ type BuildOutputPolicyRule = {
   severity?: SanityFindingSeverity
 }
 
+type BuildOutputPolicyIgnoreFileBase = "appRoot" | "outputDirectory"
+
 type BuildOutputPolicyCheckInput = {
   /**
    * App-root-relative output directory to inspect.
@@ -55,9 +57,19 @@ type BuildOutputPolicyCheckInput = {
   directory: string
 
   /**
-   * Directory-relative ignore file that must cover existing matched paths.
+   * Ignore file that must cover existing matched paths.
+   *
+   * Defaults to the output directory so app profiles can use generated deploy
+   * files such as `.assetsignore`. Use `ignoreFileBase: "appRoot"` when the
+   * governed output directory is fully generated and the ignore policy must be
+   * source-owned.
    */
   ignoreFile?: string
+
+  /**
+   * Base directory used to resolve `ignoreFile`.
+   */
+  ignoreFileBase?: BuildOutputPolicyIgnoreFileBase
 
   /**
    * Policy rules to apply to files in the output directory.
@@ -89,7 +101,10 @@ class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
 
     const findings: SanityFinding[] = []
     const ignoreFilePath = this.input.ignoreFile
-      ? path.resolve(directory, this.input.ignoreFile)
+      ? path.resolve(
+          getIgnoreFileBasePath(context, directory, this.input.ignoreFileBase),
+          this.input.ignoreFile
+        )
       : undefined
     const ignoredPaths = ignoreFilePath
       ? readIgnoreFilePaths(ignoreFilePath)
@@ -121,6 +136,14 @@ class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
 
     return this.createResult(findings)
   }
+}
+
+function getIgnoreFileBasePath(
+  context: SanityRunContext,
+  directory: string,
+  ignoreFileBase: BuildOutputPolicyIgnoreFileBase | undefined
+): string {
+  return ignoreFileBase === "appRoot" ? context.appRoot : directory
 }
 
 function getFindingDetails(
@@ -182,5 +205,9 @@ function normalizePolicyPath(filePath: string): string {
     .replace(/^\/+/, "")
 }
 
-export type { BuildOutputPolicyCheckInput, BuildOutputPolicyRule }
+export type {
+  BuildOutputPolicyCheckInput,
+  BuildOutputPolicyIgnoreFileBase,
+  BuildOutputPolicyRule
+}
 export { BuildOutputPolicyCheck }

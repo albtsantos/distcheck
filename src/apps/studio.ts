@@ -10,12 +10,14 @@ import { SanityApp } from "../core/app"
  *
  * Studio is mostly protected by Cloudflare Zero Trust, but `.open-next/assets`
  * is still browser-delivered Next.js output. Keep this list limited to
- * explicitly public variables; server URLs, API keys, tokens, and signing
- * secrets stay blocked by default.
+ * explicitly public variables; public asset URLs may be embedded in generated
+ * CSS, while server URLs, API keys, tokens, and signing secrets stay blocked by
+ * default.
  */
 const STUDIO_CLIENT_SECRET_ALLOWLIST = [
   "NEXT_PUBLIC_VERSION",
-  "NEXT_PUBLIC_WORKER_ENV"
+  "NEXT_PUBLIC_WORKER_ENV",
+  "APP_ASSETS_URL"
 ] as const
 
 /**
@@ -45,13 +47,14 @@ class StudioSanityApp extends SanityApp {
       }),
       new BuildOutputPolicyCheck({
         directory: ".open-next",
+        ignoreFile: ".sanityignore",
+        ignoreFileBase: "appRoot",
         rules: [
           {
             code: "SENSITIVE_DOTFILE_IN_BUILD",
             message:
-              "OpenNext output contains a local secret/config dotfile. This is not client-exposed by this check, but should not be part of deployable artifacts.",
-            path: "server-functions/default/apps/studio/.env",
-            severity: "warning"
+              "OpenNext output contains a local secret/config dotfile that is not explicitly listed in the Studio sanity ignore file.",
+            path: "**/.env"
           }
         ]
       })
