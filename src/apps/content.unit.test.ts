@@ -95,13 +95,41 @@ describe("ContentSanityApp", () => {
     ])
   })
 
-  it("warns when Astro build output contains local secret dotfiles", async () => {
+  it("passes when sensitive Astro client asset paths are listed in the asset ignore file", async () => {
     writeSecretTemplate(appRoot)
     fs.writeFileSync(
       path.join(appRoot, "dist", "server", "entry.mjs"),
       "export default {};"
     )
-    fs.writeFileSync(path.join(appRoot, "dist", "server", ".dev.vars"), "")
+    fs.writeFileSync(path.join(appRoot, "dist", "client", ".dev.vars"), "")
+    fs.writeFileSync(path.join(appRoot, "dist", "client", "wrangler.json"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "dist", "client", ".assetsignore"),
+      [".dev.vars", "wrangler.json"].join("\n")
+    )
+
+    const result = await new ContentSanityApp().run(
+      createContext(workspaceRoot, appRoot)
+    )
+
+    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
+      []
+    )
+  })
+
+  it("fails when a sensitive Astro client asset path is not listed in the asset ignore file", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+
+    writeSecretTemplate(appRoot)
+    fs.writeFileSync(
+      path.join(appRoot, "dist", "server", "entry.mjs"),
+      "export default {};"
+    )
+    fs.writeFileSync(path.join(appRoot, "dist", "client", ".dev.vars"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "dist", "client", ".assetsignore"),
+      "wrangler.json\n"
+    )
 
     const result = await new ContentSanityApp().run(
       createContext(workspaceRoot, appRoot)
@@ -110,8 +138,8 @@ describe("ContentSanityApp", () => {
     expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
       [
         expect.objectContaining({
-          code: "SENSITIVE_DOTFILE_IN_BUILD",
-          severity: "warning"
+          code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          severity: "error"
         })
       ]
     )

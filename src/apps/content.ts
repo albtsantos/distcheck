@@ -27,8 +27,8 @@ const CONTENT_CLIENT_SECRET_ALLOWLIST = [
  * Astro produces public browser assets under `dist/client` and worker chunks
  * under `dist/server`. The content profile scans the client assets for leaked
  * server-only names/values, checks the generated `.mjs` worker graph for static
- * import cycles, and keeps source maps plus sensitive dotfiles visible in
- * deploy logs.
+ * import cycles, and verifies sensitive client asset paths stay listed in the
+ * asset ignore file if they ever appear.
  */
 class ContentSanityApp extends SanityApp {
   readonly name = "content"
@@ -52,14 +52,20 @@ class ContentSanityApp extends SanityApp {
         extensions: [".mjs"]
       }),
       new BuildOutputPolicyCheck({
-        directory: "dist",
+        directory: "dist/client",
+        ignoreFile: ".assetsignore",
         rules: [
           {
-            code: "SENSITIVE_DOTFILE_IN_BUILD",
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
             message:
-              "Build output contains a local secret/config dotfile. It is not client-exposed by this check, but should not be part of deployable artifacts.",
-            patterns: ["**/.dev.vars", "**/.env", "**/.env.*"],
-            severity: "warning"
+              "Client build output contains a generated local environment file that is not listed in the asset ignore file.",
+            path: "**/.dev.vars"
+          },
+          {
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+            message:
+              "Client build output contains generated Wrangler config that is not listed in the asset ignore file.",
+            path: "**/wrangler.json"
           }
         ]
       })

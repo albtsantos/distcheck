@@ -89,6 +89,64 @@ describe("PlatformSanityApp", () => {
     ])
   })
 
+  it("passes when sensitive client asset paths are listed in the asset ignore file", async () => {
+    fs.writeFileSync(path.join(appRoot, ".dev.vars.tpl"), "WORKOS_API_KEY=\n")
+    fs.writeFileSync(
+      path.join(appRoot, "build", "client", "assets", "entry.js"),
+      "export const client = true;"
+    )
+    fs.writeFileSync(
+      path.join(appRoot, "build", "client", ".assetsignore"),
+      [".dev.vars", "wrangler.json"].join("\n")
+    )
+    fs.writeFileSync(path.join(appRoot, "build", "client", ".dev.vars"), "")
+    fs.writeFileSync(path.join(appRoot, "build", "client", "wrangler.json"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "build", "server", "index.js"),
+      "export const worker = true;"
+    )
+
+    const result = await new PlatformSanityApp().run(
+      createContext(workspaceRoot, appRoot)
+    )
+
+    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
+      []
+    )
+  })
+
+  it("fails when a sensitive client asset path is not listed in the asset ignore file", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+
+    fs.writeFileSync(path.join(appRoot, ".dev.vars.tpl"), "WORKOS_API_KEY=\n")
+    fs.writeFileSync(
+      path.join(appRoot, "build", "client", "assets", "entry.js"),
+      "export const client = true;"
+    )
+    fs.writeFileSync(
+      path.join(appRoot, "build", "client", ".assetsignore"),
+      "wrangler.json\n"
+    )
+    fs.writeFileSync(path.join(appRoot, "build", "client", ".dev.vars"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "build", "server", "index.js"),
+      "export const worker = true;"
+    )
+
+    const result = await new PlatformSanityApp().run(
+      createContext(workspaceRoot, appRoot)
+    )
+
+    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
+      [
+        expect.objectContaining({
+          code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          severity: "error"
+        })
+      ]
+    )
+  })
+
   it("documents the client-visible platform environment allowlist", () => {
     expect(PLATFORM_CLIENT_SECRET_ALLOWLIST).toContain("STATSIG_CLIENT_API_KEY")
     expect(PLATFORM_CLIENT_SECRET_ALLOWLIST).not.toContain("WORKOS_API_KEY")

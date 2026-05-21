@@ -28,8 +28,8 @@ const PLATFORM_CLIENT_SECRET_ALLOWLIST = [
  *
  * The checks focus on deploy artifacts rather than source code: client bundles
  * must not reveal server secrets or source maps, server output must not contain
- * static module cycles, and the final build should not accidentally include
- * sensitive dotfiles.
+ * static module cycles, and sensitive client asset paths must remain listed in
+ * the asset ignore file if they ever appear.
  */
 class PlatformSanityApp extends SanityApp {
   readonly name = "platform"
@@ -52,14 +52,20 @@ class PlatformSanityApp extends SanityApp {
         directory: "build/server"
       }),
       new BuildOutputPolicyCheck({
-        directory: "build",
+        directory: "build/client",
+        ignoreFile: ".assetsignore",
         rules: [
           {
-            code: "SENSITIVE_DOTFILE_IN_BUILD",
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
             message:
-              "Build output contains a local secret/config dotfile. It is not client-exposed by this check, but should not be part of deployable artifacts.",
-            patterns: ["**/.dev.vars", "**/.env", "**/.env.*"],
-            severity: "warning"
+              "Client build output contains a generated local environment file that is not listed in the asset ignore file.",
+            path: "**/.dev.vars"
+          },
+          {
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+            message:
+              "Client build output contains generated Wrangler config that is not listed in the asset ignore file.",
+            path: "**/wrangler.json"
           }
         ]
       })

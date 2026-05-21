@@ -1,7 +1,13 @@
+import fs from "fs"
 import path from "path"
 
 import { SanityCheck } from "../core/check"
-import { getRelativePath, pathExists, walkFiles } from "../core/files"
+import {
+  getRelativePath,
+  normalizePath,
+  pathExists,
+  walkFiles
+} from "../core/files"
 import { matchesGlob } from "../core/glob"
 
 import type { SanityRunContext } from "../core/context"
@@ -12,14 +18,14 @@ import type {
 } from "../core/result"
 
 /**
- * Declarative rule for files that should be highlighted in build output.
+ * Declarative rule for files that should be guarded in build output.
  *
  * Use this for artifact hygiene that is not tied to one specialized scanner,
- * such as unexpected dotfiles or provider config files.
+ * such as generated dotfiles or provider config files.
  */
 type BuildOutputPolicyRule = {
   /**
-   * Stable finding code emitted when any pattern matches.
+   * Stable finding code emitted when a matched path violates policy.
    */
   code: string
 
@@ -29,14 +35,17 @@ type BuildOutputPolicyRule = {
   message: string
 
   /**
-   * Glob patterns evaluated relative to the configured output directory.
+   * Glob path evaluated relative to the configured output directory.
    */
-  patterns: readonly string[]
+  path: string
 
   /**
-   * Finding severity to emit for matching files.
+   * Finding severity to emit when no ignore file is configured.
+   *
+   * Rules with an ignore file always emit errors because the configured guard is
+   * missing for an existing file.
    */
-  severity: SanityFindingSeverity
+  severity?: SanityFindingSeverity
 }
 
 type BuildOutputPolicyCheckInput = {
@@ -46,16 +55,21 @@ type BuildOutputPolicyCheckInput = {
   directory: string
 
   /**
-   * Policy rules to apply to every file in the output directory.
+   * Directory-relative ignore file that must cover existing matched paths.
+   */
+  ignoreFile?: string
+
+  /**
+   * Policy rules to apply to files in the output directory.
    */
   rules: readonly BuildOutputPolicyRule[]
 }
 
 /**
- * Applies simple file-name policy rules to build artifacts.
+ * Applies simple path policy rules to build artifacts.
  *
  * This check gives app profiles a low-friction place to add deploy artifact
- * rules without creating a new check class for every one-off file pattern.
+ * rules without creating a new check class for every one-off generated file.
  */
 class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
   readonly name = "build-output-policy"
@@ -74,26 +88,98 @@ class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
     }
 
     const findings: SanityFinding[] = []
+    const ignoreFilePath = this.input.ignoreFile
+      ? path.resolve(directory, this.input.ignoreFile)
+      : undefined
+    const ignoredPaths = ignoreFilePath
+      ? readIgnoreFilePaths(ignoreFilePath)
+      : new Set<string>()
 
     for (const filePath of walkFiles(directory)) {
       const relativePath = getRelativePath(directory, filePath)
 
       for (const rule of this.input.rules) {
-        if (
-          rule.patterns.some((pattern) => matchesGlob(relativePath, pattern))
-        ) {
-          findings.push({
-            code: rule.code,
-            filePath,
-            message: rule.message,
-            severity: rule.severity
-          })
+        const policyPath = normalizePolicyPath(rule.path)
+
+        if (!matchesGlob(relativePath, policyPath)) {
+          continue
         }
+
+        if (ignoreFilePath && pathIsIgnored(relativePath, ignoredPaths)) {
+          continue
+        }
+
+        findings.push({
+          code: rule.code,
+          details: getFindingDetails(context, ignoreFilePath, relativePath),
+          filePath,
+          message: rule.message,
+          severity: ignoreFilePath ? "error" : (rule.severity ?? "warning")
+        })
       }
     }
 
     return this.createResult(findings)
   }
+}
+
+function getFindingDetails(
+  context: SanityRunContext,
+  ignoreFilePath: string | undefined,
+  policyPath: string
+): string[] | undefined {
+  if (!ignoreFilePath) {
+    return undefined
+  }
+
+  return [
+    `Missing ignore entry: ${policyPath}`,
+    `Ignore file: ${getRelativePath(context.workspaceRoot, ignoreFilePath)}`
+  ]
+}
+
+function readIgnoreFilePaths(ignoreFilePath: string): Set<string> {
+  if (!pathExists(ignoreFilePath)) {
+    return new Set()
+  }
+
+  const entries = fs
+    .readFileSync(ignoreFilePath, "utf8")
+    .split(/\r?\n/)
+    .map((line) => normalizeIgnoreFileLine(line))
+    .filter((line): line is string => Boolean(line))
+
+  return new Set(entries)
+}
+
+function pathIsIgnored(
+  relativePath: string,
+  ignoredPaths: ReadonlySet<string>
+): boolean {
+  for (const ignoredPath of ignoredPaths) {
+    if (relativePath === ignoredPath || matchesGlob(relativePath, ignoredPath)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function normalizeIgnoreFileLine(line: string): string | undefined {
+  const trimmedLine = line.trim()
+
+  if (!trimmedLine || trimmedLine.startsWith("#")) {
+    return undefined
+  }
+
+  return normalizePolicyPath(trimmedLine)
+}
+
+function normalizePolicyPath(filePath: string): string {
+  return normalizePath(filePath.trim())
+    .replaceAll("\\", "/")
+    .replace(/^\.\/+/, "")
+    .replace(/^\/+/, "")
 }
 
 export type { BuildOutputPolicyCheckInput, BuildOutputPolicyRule }

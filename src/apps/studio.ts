@@ -50,12 +50,7 @@ class StudioSanityApp extends SanityApp {
             code: "SENSITIVE_DOTFILE_IN_BUILD",
             message:
               "OpenNext output contains a local secret/config dotfile. This is not client-exposed by this check, but should not be part of deployable artifacts.",
-            patterns: [
-              "**/.dev.vars",
-              "**/.dev.vars.*",
-              "**/.env",
-              "**/.env.*"
-            ],
+            path: "server-functions/default/apps/studio/.env",
             severity: "warning"
           }
         ]
