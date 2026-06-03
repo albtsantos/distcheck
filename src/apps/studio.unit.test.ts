@@ -164,7 +164,7 @@ describe("StudioSanityApp", () => {
     )
   })
 
-  it("errors when OpenNext output contains an unlisted env dotfile", async () => {
+  it("errors when OpenNext output contains unlisted env dotfiles", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
 
     writeSecretTemplate(appRoot)
@@ -173,18 +173,37 @@ describe("StudioSanityApp", () => {
       path.join(appRoot, ".open-next", "assets", "_next", ".env"),
       ""
     )
+    fs.writeFileSync(
+      path.join(appRoot, ".open-next", "assets", "_next", ".env.production"),
+      ""
+    )
 
     const result = await new StudioSanityApp().run(
       createContext(workspaceRoot, appRoot)
     )
 
-    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
-      [
+    const findings = result.checkResults.flatMap((check) => check.findings)
+
+    expect(findings).toHaveLength(2)
+    expect(findings).toStrictEqual(
+      expect.arrayContaining([
         expect.objectContaining({
           code: "SENSITIVE_DOTFILE_IN_BUILD",
+          filePath: path.join(appRoot, ".open-next", "assets", "_next", ".env"),
+          severity: "error"
+        }),
+        expect.objectContaining({
+          code: "SENSITIVE_DOTFILE_IN_BUILD",
+          filePath: path.join(
+            appRoot,
+            ".open-next",
+            "assets",
+            "_next",
+            ".env.production"
+          ),
           severity: "error"
         })
-      ]
+      ])
     )
   })
 

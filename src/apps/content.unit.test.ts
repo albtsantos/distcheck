@@ -95,17 +95,32 @@ describe("ContentSanityApp", () => {
     ])
   })
 
-  it("passes when sensitive Astro client asset paths are listed in the asset ignore file", async () => {
+  it("passes when sensitive Astro deploy asset paths are listed in the asset ignore file", async () => {
     writeSecretTemplate(appRoot)
     fs.writeFileSync(
       path.join(appRoot, "dist", "server", "entry.mjs"),
       "export default {};"
     )
     fs.writeFileSync(path.join(appRoot, "dist", "client", ".dev.vars"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "dist", "client", ".dev.vars.local"),
+      ""
+    )
+    fs.writeFileSync(path.join(appRoot, "dist", "client", ".env"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "dist", "client", ".env.production"),
+      ""
+    )
     fs.writeFileSync(path.join(appRoot, "dist", "client", "wrangler.json"), "")
     fs.writeFileSync(
       path.join(appRoot, "dist", "client", ".assetsignore"),
-      [".dev.vars", "wrangler.json"].join("\n")
+      [
+        ".dev.vars",
+        ".dev.vars.local",
+        ".env",
+        ".env.production",
+        "wrangler.json"
+      ].join("\n")
     )
 
     const result = await new ContentSanityApp().run(
@@ -117,7 +132,7 @@ describe("ContentSanityApp", () => {
     )
   })
 
-  it("fails when a sensitive Astro client asset path is not listed in the asset ignore file", async () => {
+  it("fails when sensitive Astro deploy asset paths are not listed in the asset ignore file", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
 
     writeSecretTemplate(appRoot)
@@ -127,6 +142,15 @@ describe("ContentSanityApp", () => {
     )
     fs.writeFileSync(path.join(appRoot, "dist", "client", ".dev.vars"), "")
     fs.writeFileSync(
+      path.join(appRoot, "dist", "client", ".dev.vars.local"),
+      ""
+    )
+    fs.writeFileSync(path.join(appRoot, "dist", "client", ".env"), "")
+    fs.writeFileSync(
+      path.join(appRoot, "dist", "client", ".env.production"),
+      ""
+    )
+    fs.writeFileSync(
       path.join(appRoot, "dist", "client", ".assetsignore"),
       "wrangler.json\n"
     )
@@ -135,13 +159,32 @@ describe("ContentSanityApp", () => {
       createContext(workspaceRoot, appRoot)
     )
 
-    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
-      [
+    const findings = result.checkResults.flatMap((check) => check.findings)
+
+    expect(findings).toHaveLength(4)
+    expect(findings).toStrictEqual(
+      expect.arrayContaining([
         expect.objectContaining({
           code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          filePath: path.join(appRoot, "dist", "client", ".dev.vars"),
+          severity: "error"
+        }),
+        expect.objectContaining({
+          code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          filePath: path.join(appRoot, "dist", "client", ".dev.vars.local"),
+          severity: "error"
+        }),
+        expect.objectContaining({
+          code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          filePath: path.join(appRoot, "dist", "client", ".env"),
+          severity: "error"
+        }),
+        expect.objectContaining({
+          code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          filePath: path.join(appRoot, "dist", "client", ".env.production"),
           severity: "error"
         })
-      ]
+      ])
     )
   })
 

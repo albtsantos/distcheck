@@ -64,6 +64,24 @@ class PlatformSanityApp extends SanityApp {
           {
             code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
             message:
+              "Client build output contains a generated local environment file that is not listed in the asset ignore file.",
+            path: "**/.dev.vars.*"
+          },
+          {
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+            message:
+              "Client build output contains a generated local environment file that is not listed in the asset ignore file.",
+            path: "**/.env"
+          },
+          {
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+            message:
+              "Client build output contains a generated local environment file that is not listed in the asset ignore file.",
+            path: "**/.env.*"
+          },
+          {
+            code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+            message:
               "Client build output contains generated Wrangler config that is not listed in the asset ignore file.",
             path: "**/wrangler.json"
           }

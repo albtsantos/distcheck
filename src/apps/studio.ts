@@ -55,6 +55,24 @@ class StudioSanityApp extends SanityApp {
             message:
               "OpenNext output contains a local secret/config dotfile that is not explicitly listed in the Studio sanity ignore file.",
             path: "**/.env"
+          },
+          {
+            code: "SENSITIVE_DOTFILE_IN_BUILD",
+            message:
+              "OpenNext output contains a local secret/config dotfile that is not explicitly listed in the Studio sanity ignore file.",
+            path: "**/.env.*"
+          },
+          {
+            code: "SENSITIVE_DOTFILE_IN_BUILD",
+            message:
+              "OpenNext output contains a local secret/config dotfile that is not explicitly listed in the Studio sanity ignore file.",
+            path: "**/.dev.vars"
+          },
+          {
+            code: "SENSITIVE_DOTFILE_IN_BUILD",
+            message:
+              "OpenNext output contains a local secret/config dotfile that is not explicitly listed in the Studio sanity ignore file.",
+            path: "**/.dev.vars.*"
           }
         ]
       })

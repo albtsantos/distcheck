@@ -97,9 +97,10 @@ describe("PlatformSanityApp", () => {
     )
     fs.writeFileSync(
       path.join(appRoot, "build", "client", ".assetsignore"),
-      [".dev.vars", "wrangler.json"].join("\n")
+      [".dev.vars", ".env.local", "wrangler.json"].join("\n")
     )
     fs.writeFileSync(path.join(appRoot, "build", "client", ".dev.vars"), "")
+    fs.writeFileSync(path.join(appRoot, "build", "client", ".env.local"), "")
     fs.writeFileSync(path.join(appRoot, "build", "client", "wrangler.json"), "")
     fs.writeFileSync(
       path.join(appRoot, "build", "server", "index.js"),
@@ -128,6 +129,7 @@ describe("PlatformSanityApp", () => {
       "wrangler.json\n"
     )
     fs.writeFileSync(path.join(appRoot, "build", "client", ".dev.vars"), "")
+    fs.writeFileSync(path.join(appRoot, "build", "client", ".env.local"), "")
     fs.writeFileSync(
       path.join(appRoot, "build", "server", "index.js"),
       "export const worker = true;"
@@ -137,13 +139,22 @@ describe("PlatformSanityApp", () => {
       createContext(workspaceRoot, appRoot)
     )
 
-    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
-      [
+    const findings = result.checkResults.flatMap((check) => check.findings)
+
+    expect(findings).toHaveLength(2)
+    expect(findings).toStrictEqual(
+      expect.arrayContaining([
         expect.objectContaining({
           code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          filePath: path.join(appRoot, "build", "client", ".dev.vars"),
+          severity: "error"
+        }),
+        expect.objectContaining({
+          code: "CLIENT_OUTPUT_FILE_NOT_IGNORED",
+          filePath: path.join(appRoot, "build", "client", ".env.local"),
           severity: "error"
         })
-      ]
+      ])
     )
   })
 
