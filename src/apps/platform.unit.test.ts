@@ -159,6 +159,7 @@ describe("PlatformSanityApp", () => {
   })
 
   it("documents the client-visible platform environment allowlist", () => {
+    expect(PLATFORM_CLIENT_SECRET_ALLOWLIST).toContain("APP_API_URL")
     expect(PLATFORM_CLIENT_SECRET_ALLOWLIST).toContain("STATSIG_CLIENT_API_KEY")
     expect(PLATFORM_CLIENT_SECRET_ALLOWLIST).not.toContain("WORKOS_API_KEY")
   })
