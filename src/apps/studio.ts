@@ -12,9 +12,13 @@ import { SanityApp } from "../core/app"
  * is still browser-delivered Next.js output. Keep this list limited to
  * explicitly public variables; public asset URLs may be embedded in generated
  * CSS, while server URLs, API keys, tokens, and signing secrets stay blocked by
- * default.
+ * default. The Datadog RUM application id and client token are designed to be
+ * browser-public (they only authorize RUM intake, unlike `DD_API_KEY`, which
+ * must stay server-only).
  */
 const STUDIO_CLIENT_SECRET_ALLOWLIST = [
+  "NEXT_PUBLIC_DD_RUM_APPLICATION_ID",
+  "NEXT_PUBLIC_DD_RUM_CLIENT_TOKEN",
   "NEXT_PUBLIC_VERSION",
   "NEXT_PUBLIC_WORKER_ENV",
   "APP_ASSETS_URL"

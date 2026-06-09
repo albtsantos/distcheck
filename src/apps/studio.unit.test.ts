@@ -78,6 +78,33 @@ describe("StudioSanityApp", () => {
     )
   })
 
+  it("allows the inlined Datadog RUM browser credentials in public assets", async () => {
+    const applicationId = "studio-rum-application-id"
+    const clientToken = "studio-rum-client-token"
+
+    writeSecretTemplate(appRoot)
+    fs.writeFileSync(
+      path.join(appRoot, ".env"),
+      [
+        `NEXT_PUBLIC_DD_RUM_APPLICATION_ID=${applicationId}`,
+        `NEXT_PUBLIC_DD_RUM_CLIENT_TOKEN=${clientToken}`
+      ].join("\n")
+    )
+    fs.writeFileSync(
+      path.join(appRoot, ".open-next", "assets", "_next", "entry.js"),
+      `init({applicationId:"${applicationId}",clientToken:"${clientToken}"});` +
+        `console.log("NEXT_PUBLIC_DD_RUM_APPLICATION_ID","NEXT_PUBLIC_DD_RUM_CLIENT_TOKEN");`
+    )
+
+    const result = await new StudioSanityApp().run(
+      createContext(workspaceRoot, appRoot)
+    )
+
+    expect(result.checkResults.flatMap((check) => check.findings)).toStrictEqual(
+      []
+    )
+  })
+
   it("blocks server-only Studio secret names in public assets", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
 
@@ -210,7 +237,14 @@ describe("StudioSanityApp", () => {
   it("documents the client-visible Studio environment allowlist", () => {
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).toContain("NEXT_PUBLIC_WORKER_ENV")
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).toContain("APP_ASSETS_URL")
+    expect(STUDIO_CLIENT_SECRET_ALLOWLIST).toContain(
+      "NEXT_PUBLIC_DD_RUM_APPLICATION_ID"
+    )
+    expect(STUDIO_CLIENT_SECRET_ALLOWLIST).toContain(
+      "NEXT_PUBLIC_DD_RUM_CLIENT_TOKEN"
+    )
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).not.toContain("PAYLOAD_SECRET")
+    expect(STUDIO_CLIENT_SECRET_ALLOWLIST).not.toContain("DD_API_KEY")
     expect(STUDIO_CLIENT_SECRET_ALLOWLIST).not.toContain("APP_API_URL")
   })
 })
@@ -222,6 +256,8 @@ function writeSecretTemplate(appRoot: string) {
       "WORKER_ENV=",
       "NEXT_PUBLIC_WORKER_ENV=",
       "DD_API_KEY=",
+      "NEXT_PUBLIC_DD_RUM_APPLICATION_ID=",
+      "NEXT_PUBLIC_DD_RUM_CLIENT_TOKEN=",
       "FIREWORKS_API_KEY=",
       "MUX_STUDIO_SIGNING_KEY_ID=",
       "MUX_STUDIO_SIGNING_KEY_SECRET=",
