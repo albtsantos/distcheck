@@ -1,3 +1,3 @@
-import reactConfig from "@workspace/vitest-config/react"
+import nodeConfig from "@workspace/vitest-config/node"
 
-export default reactConfig
+export default nodeConfig
