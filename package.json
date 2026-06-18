@@ -12,7 +12,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "pnpm run build",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint . --cache --cache-location .turbo/eslintcache --max-warnings 0",
     "test:unit": "vitest run --project unit"
   },
   "dependencies": {
