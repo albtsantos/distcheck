@@ -11,14 +11,15 @@
   },
   "scripts": {
     "build": "tsc",
-    "prepare": "pnpm run build",
     "lint": "eslint . --cache --cache-location .turbo/eslintcache --max-warnings 0",
+    "prepare": "pnpm run build",
     "test:unit": "vitest run --project unit"
   },
   "dependencies": {
     "@workspace/typescript-config": "workspace:*",
     "@types/node": "catalog:",
     "commander": "catalog:",
+    "@typescript/native": "catalog:",
     "typescript": "catalog:"
   },
   "devDependencies": {
