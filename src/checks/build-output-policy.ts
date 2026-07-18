@@ -180,7 +180,10 @@ function pathIsIgnored(
   ignoredPaths: ReadonlySet<string>
 ): boolean {
   for (const ignoredPath of ignoredPaths) {
-    if (relativePath === ignoredPath || matchesGlob(relativePath, ignoredPath)) {
+    if (
+      relativePath === ignoredPath ||
+      matchesGlob(relativePath, ignoredPath)
+    ) {
       return true
     }
   }
