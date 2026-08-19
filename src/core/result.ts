@@ -1,4 +1,6 @@
-/** Severity levels understood by the sanity result model. */
+/**
+ * Severity levels understood by the sanity result model.
+ */
 type SanityFindingSeverity = "error" | "warning" | "info"
 
 /**

@@ -33,7 +33,9 @@ type SanityCliRuntime = {
    */
   cwd?: string
 
-  /** Receives process exit codes without forcing tests to mutate globals. */
+  /**
+   * Receives process exit codes without forcing tests to mutate globals.
+   */
   setExitCode?: (exitCode: number) => void
 }
 

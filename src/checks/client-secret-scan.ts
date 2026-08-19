@@ -348,7 +348,9 @@ function parseSecretLine(
   }
 }
 
-/** Removes one matching pair of surrounding single or double quotes. */
+/**
+ * Removes one matching pair of surrounding single or double quotes.
+ */
 function normalizeSecretValue(value: string): string {
   const trimmedValue = value.trim()
   const quote = trimmedValue[0]

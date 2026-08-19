@@ -234,7 +234,9 @@ function findStronglyConnectedComponents(graph: ModuleGraph): string[][] {
   return components
 }
 
-/** Finds a concrete cycle path inside one cyclic component. */
+/**
+ * Finds a concrete cycle path inside one cyclic component.
+ */
 function findCyclePath(
   graph: ModuleGraph,
   component: readonly string[]
@@ -261,7 +263,9 @@ function findCyclePath(
   return undefined
 }
 
-/** Depth-first search used by `findCyclePath` to reconstruct a readable path. */
+/**
+ * Depth-first search used by `findCyclePath` to reconstruct a readable path.
+ */
 function findCycleFromNode(
   graph: ModuleGraph,
   component: ReadonlySet<string>,
