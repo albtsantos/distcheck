@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "lint": "eslint . --cache --cache-location .turbo/eslintcache --max-warnings 0",
+    "lint": "eslint . --max-warnings 0",
     "prepare": "pnpm run build",
     "test:unit": "vitest run --project unit"
   },
