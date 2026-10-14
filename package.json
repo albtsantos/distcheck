@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "bin": {
-    "deploy-sanity": "./dist/cli.js"
+    "deploy-sanity": "./bin/deploy-sanity.js"
   },
   "scripts": {
     "build": "tsc",
