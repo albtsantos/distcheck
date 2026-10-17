@@ -269,7 +269,6 @@ function writeSecretTemplate(appRoot: string) {
       "APP_ASSETS_URL=",
       "APP_PLATFORM_URL=",
       "APP_STUDIO_URL=",
-      "APP_LINKS_URL=",
       "TURBOPUFFER_API_KEY="
     ].join("\n")
   )
