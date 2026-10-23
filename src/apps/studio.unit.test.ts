@@ -258,7 +258,6 @@ function writeSecretTemplate(appRoot: string) {
       "DD_API_KEY=",
       "NEXT_PUBLIC_DD_RUM_APPLICATION_ID=",
       "NEXT_PUBLIC_DD_RUM_CLIENT_TOKEN=",
-      "FIREWORKS_API_KEY=",
       "MUX_STUDIO_SIGNING_KEY_ID=",
       "MUX_STUDIO_SIGNING_KEY_SECRET=",
       "MUX_TOKEN_ID=",
