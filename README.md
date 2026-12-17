@@ -263,6 +263,11 @@ pnpm run test:e2e   # builds, then runs the binary against temporary projects
 pnpm run format
 ```
 
+## Maintainers
+
+- [Alberto Santos](https://github.com/albtsantos)
+- [Julia](https://github.com/juliacbg)
+
 ## License
 
 MIT

@@ -13,6 +13,18 @@
     "source-maps"
   ],
   "license": "MIT",
+  "author": "Alberto Santos (https://github.com/albtsantos)",
+  "contributors": [
+    "Julia (https://github.com/juliacbg)"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/albtsantos/distcheck.git"
+  },
+  "homepage": "https://github.com/albtsantos/distcheck#readme",
+  "bugs": {
+    "url": "https://github.com/albtsantos/distcheck/issues"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
