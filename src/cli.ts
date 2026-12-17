@@ -1,32 +1,29 @@
 #!/usr/bin/env node
+import fs from "fs"
 import path from "path"
 import { Command } from "commander"
 
-import { getSanityApp, getSanityAppNames } from "./apps"
-import { findWorkspaceRoot } from "./core/files"
-import { SanityLogger } from "./core/logger"
+import { loadConfig } from "./config"
+import { DistCheckConfigError } from "./core/errors"
+import { DistLogger } from "./core/logger"
 import { hasErrorFindings } from "./core/result"
+import { DistCheckRunner } from "./core/runner"
 
-type SanityCliOptions = {
+type DistCheckCliOptions = {
   /**
-   * Override the app root instead of using the registered app relative path.
+   * Config file to use instead of the one in the working directory.
    */
-  appRoot?: string
+  config?: string
 
   /**
-   * Enable debug-level sanity logs.
+   * Enable debug-level logs.
    */
   verbose?: boolean
-
-  /**
-   * Override workspace root discovery.
-   */
-  workspaceRoot?: string
 }
 
-type SanityCliRuntime = {
+type DistCheckCliRuntime = {
   /**
-   * Current working directory used for workspace root discovery.
+   * Working directory the config file is looked up in.
    *
    * Tests inject this so importing the CLI does not depend on the test runner's
    * process directory.
@@ -45,7 +42,7 @@ type SanityCliRuntime = {
  * The factory exists so unit tests can exercise command behavior without
  * executing the CLI as a side effect of importing this module.
  */
-function createSanityProgram(runtime: SanityCliRuntime = {}): Command {
+function createDistCheckProgram(runtime: DistCheckCliRuntime = {}): Command {
   const program = new Command()
   const setExitCode =
     runtime.setExitCode ??
@@ -54,59 +51,62 @@ function createSanityProgram(runtime: SanityCliRuntime = {}): Command {
     })
 
   program
-    .name("deploy-sanity")
-    .description("Run deploy-time sanity checks against build output")
-    .argument("<app>", `App to check (${getSanityAppNames().join(", ")})`)
-    .option("--app-root <path>", "Override app root directory")
-    .option("--workspace-root <path>", "Override workspace root directory")
+    .name("distcheck")
+    .description("Checks a build before it deploys")
+    .version(readPackageVersion())
+    .option("-c, --config <path>", "Config file to use")
     .option("--verbose", "Print debug logs")
-    .action(async (appName: string, options: SanityCliOptions) => {
-      const logger = new SanityLogger({
+    .action(async (options: DistCheckCliOptions) => {
+      const logger = new DistLogger({
         level: options.verbose ? "debug" : "info"
       })
-      const app = getSanityApp(appName)
 
-      if (!app) {
-        logger.error(
-          `Unknown sanity app "${appName}". Available apps: ${getSanityAppNames().join(
-            ", "
-          )}.`
-        )
+      try {
+        const { config, filePath } = await loadConfig({
+          configPath: options.config,
+          cwd: runtime.cwd ?? process.cwd()
+        })
+
+        logger.debug(`Using ${filePath}`)
+
+        const result = await new DistCheckRunner(config.checks).run({
+          logger,
+          projectRoot: path.dirname(filePath)
+        })
+
+        if (hasErrorFindings(result)) {
+          logger.error("Build output checks failed.")
+          setExitCode(1)
+          return
+        }
+
+        logger.info("Build output checks passed.")
+      } catch (error) {
+        if (!(error instanceof DistCheckConfigError)) throw error
+
+        logger.error(error.message)
         setExitCode(1)
-        return
       }
-
-      const workspaceRoot = path.resolve(
-        options.workspaceRoot ?? findWorkspaceRoot(runtime.cwd ?? process.cwd())
-      )
-      const appRoot = path.resolve(
-        options.appRoot ?? path.join(workspaceRoot, app.relativePath)
-      )
-      const result = await app.run({
-        appRoot,
-        logger,
-        workspaceRoot
-      })
-
-      if (hasErrorFindings(result)) {
-        logger.error(`${app.name} sanity failed.`)
-        setExitCode(1)
-        return
-      }
-
-      logger.info(`${app.name} sanity passed.`)
     })
 
   return program
 }
 
+function readPackageVersion(): string {
+  const manifest: unknown = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")
+  )
+
+  return (manifest as { version: string }).version
+}
+
 async function main(argv: string[] = process.argv) {
-  await createSanityProgram().parseAsync(argv)
+  await createDistCheckProgram().parseAsync(argv)
 }
 
 if (require.main === module) {
   void main()
 }
 
-export type { SanityCliOptions, SanityCliRuntime }
-export { createSanityProgram, main }
+export type { DistCheckCliOptions, DistCheckCliRuntime }
+export { createDistCheckProgram, main }

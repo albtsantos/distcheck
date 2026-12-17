@@ -1,56 +1,29 @@
 import { formatDuration, formatFinding } from "./format"
 
-import type { SanityCheck } from "./check"
-import type { SanityRunContext } from "./context"
-import type {
-  SanityAppResult,
-  SanityCheckResult,
-  SanityFinding
-} from "./result"
+import type { DistCheck } from "./check"
+import type { DistRunContext } from "./context"
+import type { DistCheckResult, DistFinding, DistRunResult } from "./result"
 
 /**
- * App-level sanity profile.
- *
- * A `SanityApp` owns the build-output checks for one deployable workspace app.
- * The app class is intentionally small: it provides identity, declares the
- * ordered check list, and centralizes result logging so individual checks can
- * stay focused on a single responsibility.
+ * Runs a project's checks in the order its config declares them and logs each
+ * result, so individual checks can stay focused on a single responsibility.
  */
-abstract class SanityApp {
-  /**
-   * Human-readable app name used in CLI output and result objects.
-   */
-  abstract readonly name: string
+class DistCheckRunner {
+  constructor(private readonly checks: readonly DistCheck[]) {}
 
   /**
-   * Workspace-relative app directory.
+   * Runs every check and never lets a check exception crash the run.
    *
-   * The CLI uses this when `--app-root` is not passed so each app profile can be
-   * invoked by name from the monorepo root.
+   * Runtime errors are converted into normal `error` findings so a pipeline
+   * sees a deterministic failure while its logs still point at the failing
+   * check.
    */
-  abstract readonly relativePath: string
+  async run(context: DistRunContext): Promise<DistRunResult> {
+    const checkResults: DistCheckResult[] = []
 
-  /**
-   * Returns the checks that should run for this app.
-   *
-   * Check order is significant for readability in deploy logs. Put cheap,
-   * high-signal checks first when introducing new checks.
-   */
-  abstract getChecks(): readonly SanityCheck[]
+    context.logger.info(`Running ${this.checks.length} check(s)`)
 
-  /**
-   * Runs every configured check and never lets a check exception crash the CLI.
-   *
-   * Runtime errors are converted into normal `error` findings so Turborepo sees
-   * a deterministic task failure while the deploy logs still point at the
-   * failing check.
-   */
-  async run(context: SanityRunContext): Promise<SanityAppResult> {
-    const checkResults: SanityCheckResult[] = []
-
-    context.logger.info(`Running ${this.name} sanity checks`)
-
-    for (const check of this.getChecks()) {
+    for (const check of this.checks) {
       const startedAt = Date.now()
 
       context.logger.info(`${check.name}: running`)
@@ -63,16 +36,13 @@ abstract class SanityApp {
       this.logCheckResult(context, resultWithDuration)
     }
 
-    return {
-      appName: this.name,
-      checkResults
-    }
+    return { checkResults }
   }
 
   private async runCheck(
-    check: SanityCheck,
-    context: SanityRunContext
-  ): Promise<SanityCheckResult> {
+    check: DistCheck,
+    context: DistRunContext
+  ): Promise<DistCheckResult> {
     try {
       return await check.run(context)
     } catch (error) {
@@ -95,7 +65,7 @@ abstract class SanityApp {
     }
   }
 
-  private logCheckResult(context: SanityRunContext, result: SanityCheckResult) {
+  private logCheckResult(context: DistRunContext, result: DistCheckResult) {
     const errorCount = this.countFindings(result.findings, "error")
     const warningCount = this.countFindings(result.findings, "warning")
     const duration =
@@ -117,7 +87,7 @@ abstract class SanityApp {
 
     for (const finding of result.findings) {
       const formatted = formatFinding(
-        context.workspaceRoot,
+        context.projectRoot,
         result.checkName,
         finding
       )
@@ -133,11 +103,11 @@ abstract class SanityApp {
   }
 
   private countFindings(
-    findings: readonly SanityFinding[],
-    severity: SanityFinding["severity"]
+    findings: readonly DistFinding[],
+    severity: DistFinding["severity"]
   ): number {
     return findings.filter((finding) => finding.severity === severity).length
   }
 }
 
-export { SanityApp }
+export { DistCheckRunner }

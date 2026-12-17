@@ -12,8 +12,8 @@ type WalkFilesOptions = {
 }
 
 /**
- * Default text-like extensions that are safe to read during client bundle
- * scanning.
+ * Default text-like extensions that are safe to read while scanning client
+ * output.
  *
  * Client output often includes extensionless worker assets, so the empty string
  * is intentionally included.
@@ -62,75 +62,53 @@ function isTextFilePath(
 }
 
 /**
- * Recursively lists regular files below a directory.
+ * Recursively lists regular files below a directory, sorted so findings come
+ * out in the same order on every machine.
  *
  * Missing directories intentionally return an empty list; checks that require a
  * directory should validate existence before walking so they can emit a precise
- * finding code.
+ * finding code. Symbolic links are skipped, files and directories alike, so a
+ * link can neither pull in files from outside the directory nor loop the walk.
  */
 function walkFiles(
   directory: string,
-  options: WalkFilesOptions = {}
+  { extensions }: WalkFilesOptions = {}
 ): string[] {
   if (!fs.existsSync(directory)) {
     return []
   }
 
   const files: string[] = []
-  const entries = fs.readdirSync(directory, { withFileTypes: true })
+  const pendingDirectories = [directory]
 
-  for (const entry of entries) {
-    const filePath = path.join(directory, entry.name)
+  for (const currentDirectory of pendingDirectories) {
+    const entries = fs.readdirSync(currentDirectory, { withFileTypes: true })
 
-    if (entry.isDirectory()) {
-      files.push(...walkFiles(filePath, options))
-      continue
+    for (const entry of entries) {
+      const entryPath = path.join(currentDirectory, entry.name)
+
+      if (entry.isDirectory()) {
+        pendingDirectories.push(entryPath)
+        continue
+      }
+
+      if (!entry.isFile()) {
+        continue
+      }
+
+      if (extensions && !extensions.includes(path.extname(entryPath))) {
+        continue
+      }
+
+      files.push(entryPath)
     }
-
-    if (!entry.isFile()) {
-      continue
-    }
-
-    if (
-      options.extensions &&
-      !options.extensions.includes(path.extname(filePath))
-    ) {
-      continue
-    }
-
-    files.push(filePath)
   }
 
-  return files
-}
-
-/**
- * Walks upward from a starting directory until the monorepo workspace file is
- * found.
- */
-function findWorkspaceRoot(startDirectory: string): string {
-  let currentDirectory = path.resolve(startDirectory)
-
-  while (true) {
-    if (fs.existsSync(path.join(currentDirectory, "pnpm-workspace.yaml"))) {
-      return currentDirectory
-    }
-
-    const parentDirectory = path.dirname(currentDirectory)
-
-    if (parentDirectory === currentDirectory) {
-      throw new Error(
-        `Unable to find pnpm-workspace.yaml from ${startDirectory}.`
-      )
-    }
-
-    currentDirectory = parentDirectory
-  }
+  return files.sort()
 }
 
 export {
   DEFAULT_TEXT_EXTENSIONS,
-  findWorkspaceRoot,
   getRelativePath,
   isTextFilePath,
   normalizePath,

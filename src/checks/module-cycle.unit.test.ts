@@ -3,7 +3,7 @@ import os from "os"
 import path from "path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { SanityLogger } from "../core/logger"
+import { DistLogger } from "../core/logger"
 import {
   ModuleCycleCheck,
   buildModuleGraph,
@@ -11,25 +11,23 @@ import {
   findModuleCycles
 } from "./module-cycle"
 
-import type { SanityRunContext } from "../core/context"
+import type { DistRunContext } from "../core/context"
 
 describe("ModuleCycleCheck", () => {
-  let workspaceRoot: string
-  let appRoot: string
+  let projectRoot: string
   let serverDirectory: string
 
   beforeEach(() => {
-    workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sanity-cycles-"))
-    appRoot = path.join(workspaceRoot, "apps", "platform")
-    serverDirectory = path.join(appRoot, "build", "server")
+    projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "distcheck-cycles-"))
+    serverDirectory = path.join(projectRoot, "build", "server")
     fs.mkdirSync(serverDirectory, { recursive: true })
   })
 
   afterEach(() => {
-    fs.rmSync(workspaceRoot, { recursive: true, force: true })
+    fs.rmSync(projectRoot, { recursive: true, force: true })
   })
 
-  it("fails when built modules have a static import cycle", async () => {
+  it("fails when built modules have a static import cycle", () => {
     fs.writeFileSync(
       path.join(serverDirectory, "a.js"),
       `import { b } from "./b.js"; export const a = b;`
@@ -39,9 +37,9 @@ describe("ModuleCycleCheck", () => {
       `import { a } from "./a.js"; export const b = a;`
     )
 
-    const result = await new ModuleCycleCheck({
+    const result = new ModuleCycleCheck({
       directory: "build/server"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
 
     expect(result.findings).toStrictEqual([
       expect.objectContaining({
@@ -49,44 +47,82 @@ describe("ModuleCycleCheck", () => {
         severity: "error"
       })
     ])
-    expect(result.findings[0]?.details).toStrictEqual([
-      "a.js -> b.js -> a.js"
-    ])
+    expect(result.findings[0]?.details).toStrictEqual(["a.js -> b.js -> a.js"])
   })
 
-  it("passes when built modules are acyclic", async () => {
+  it("passes when built modules are acyclic", () => {
     fs.writeFileSync(
       path.join(serverDirectory, "a.js"),
       `import { b } from "./b.js"; export const a = b;`
     )
     fs.writeFileSync(path.join(serverDirectory, "b.js"), `export const b = 1;`)
 
-    const result = await new ModuleCycleCheck({
+    const result = new ModuleCycleCheck({
       directory: "build/server"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
 
     expect(result.findings).toStrictEqual([])
   })
 
-  it("detects self-import cycles", async () => {
+  it("detects self-import cycles", () => {
     fs.writeFileSync(
       path.join(serverDirectory, "self.js"),
       `import "./self.js";`
     )
 
-    const result = await new ModuleCycleCheck({
+    const result = new ModuleCycleCheck({
       directory: "build/server"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
 
-    expect(result.findings[0]?.details).toStrictEqual([
-      "self.js -> self.js"
+    expect(result.findings[0]?.details).toStrictEqual(["self.js -> self.js"])
+  })
+
+  it("reports one finding per separate cycle, with a readable path", () => {
+    fs.writeFileSync(path.join(serverDirectory, "a.js"), `import "./b.js";`)
+    fs.writeFileSync(path.join(serverDirectory, "b.js"), `import "./c.js";`)
+    fs.writeFileSync(path.join(serverDirectory, "c.js"), `import "./a.js";`)
+    fs.writeFileSync(path.join(serverDirectory, "x.js"), `import "./y.js";`)
+    fs.writeFileSync(path.join(serverDirectory, "y.js"), `import "./x.js";`)
+    fs.writeFileSync(path.join(serverDirectory, "entry.js"), `import "./a.js";`)
+
+    const result = new ModuleCycleCheck({
+      directory: "build/server"
+    }).run(createContext(projectRoot))
+
+    expect(result.findings.map((finding) => finding.details)).toStrictEqual([
+      ["a.js -> b.js -> c.js -> a.js"],
+      ["x.js -> y.js -> x.js"]
     ])
   })
 
-  it("reports a missing server build output directory", async () => {
-    const result = await new ModuleCycleCheck({
+  it("only follows the configured extensions", () => {
+    fs.writeFileSync(path.join(serverDirectory, "a.mjs"), `import "./b.mjs";`)
+    fs.writeFileSync(path.join(serverDirectory, "b.mjs"), `import "./a.mjs";`)
+
+    expect(
+      new ModuleCycleCheck({ directory: "build/server" }).run(
+        createContext(projectRoot)
+      ).findings
+    ).toStrictEqual([])
+    expect(
+      new ModuleCycleCheck({
+        directory: "build/server",
+        extensions: [".mjs"]
+      }).run(createContext(projectRoot)).findings
+    ).toHaveLength(1)
+  })
+
+  it("refuses an extension without its leading dot", () => {
+    expect(
+      () =>
+        new ModuleCycleCheck({ directory: "build/server", extensions: ["js"] })
+    ).toThrow(/Invalid module-cycle options/)
+  })
+
+  it("reports a missing server build output directory", () => {
+    const result = new ModuleCycleCheck({
       directory: "missing/server"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
 
     expect(result.findings).toStrictEqual([
       {
@@ -102,7 +138,7 @@ describe("module graph helpers", () => {
   let directory: string
 
   beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), "sanity-graph-"))
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), "distcheck-graph-"))
   })
 
   afterEach(() => {
@@ -121,9 +157,9 @@ describe("module graph helpers", () => {
     fs.writeFileSync(path.join(directory, "a.js"), `import "./b.js";`)
     fs.writeFileSync(path.join(directory, "b.js"), `import "./a.js";`)
 
-    expect(findModuleCycles(buildModuleGraph(directory, [".js"]))).toStrictEqual(
-      [["a.js", "b.js", "a.js"]]
-    )
+    expect(
+      findModuleCycles(buildModuleGraph(directory, [".js"]))
+    ).toStrictEqual([["a.js", "b.js", "a.js"]])
   })
 
   it("resolves extensionless imports and index modules", () => {
@@ -138,15 +174,18 @@ describe("module graph helpers", () => {
 
   it("resolves extensionless Astro .mjs chunk imports", () => {
     fs.mkdirSync(path.join(directory, "chunks"), { recursive: true })
-    fs.writeFileSync(path.join(directory, "entry.mjs"), `import "./chunks/page";`)
+    fs.writeFileSync(
+      path.join(directory, "entry.mjs"),
+      `import "./chunks/page";`
+    )
     fs.writeFileSync(
       path.join(directory, "chunks", "page.mjs"),
       `export const page = true;`
     )
 
-    expect(buildModuleGraph(directory, [".mjs"]).get("entry.mjs")).toStrictEqual(
-      ["chunks/page.mjs"]
-    )
+    expect(
+      buildModuleGraph(directory, [".mjs"]).get("entry.mjs")
+    ).toStrictEqual(["chunks/page.mjs"])
   })
 
   it("ignores external packages and dynamic imports", () => {
@@ -160,13 +199,9 @@ describe("module graph helpers", () => {
   })
 })
 
-function createContext(
-  workspaceRoot: string,
-  appRoot: string
-): SanityRunContext {
+function createContext(projectRoot: string): DistRunContext {
   return {
-    appRoot,
-    logger: new SanityLogger({ level: "error" }),
-    workspaceRoot
+    logger: new DistLogger({ level: "error" }),
+    projectRoot
   }
 }

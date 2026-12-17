@@ -1,23 +1,33 @@
 import fs from "fs"
 import path from "path"
+import * as z from "zod"
 
-import { SanityCheck } from "../core/check"
+import { DistCheck } from "../core/check"
 import { getRelativePath, pathExists, walkFiles } from "../core/files"
 
-import type { SanityRunContext } from "../core/context"
-import type { SanityCheckResult, SanityFinding } from "../core/result"
+import type { DistRunContext } from "../core/context"
+import type { DistCheckResult, DistFinding } from "../core/result"
 
-type ModuleCycleCheckInput = {
+const MODULE_CYCLE_CHECK_NAME = "module-cycle"
+
+const ModuleCycleCheckInputSchema = z.strictObject({
   /**
-   * App-root-relative directory containing built JavaScript modules.
+   * Project-root-relative directory containing built JavaScript modules.
    */
-  directory: string
+  directory: z.string().min(1),
 
   /**
-   * File extensions to include in the static module graph. Defaults to `.js`.
+   * File extensions to include in the static module graph, each with its
+   * leading dot.
    */
-  extensions?: readonly string[]
-}
+  extensions: z
+    .array(z.string().startsWith("."))
+    .min(1, "declare at least one extension")
+    .readonly()
+    .default([".js"])
+})
+
+type ModuleCycleCheckInput = z.input<typeof ModuleCycleCheckInputSchema>
 
 /**
  * Directed graph keyed by build-output-relative module paths.
@@ -35,11 +45,23 @@ const STATIC_BARE_IMPORT_PATTERN = /\bimport\s*["']([^"']+)["']/g
  * succeeds, deploy succeeds, but the generated module graph initializes in an
  * order that breaks at runtime.
  */
-class ModuleCycleCheck extends SanityCheck<ModuleCycleCheckInput> {
-  readonly name = "module-cycle"
+class ModuleCycleCheck extends DistCheck<
+  z.output<typeof ModuleCycleCheckInputSchema>
+> {
+  readonly name = MODULE_CYCLE_CHECK_NAME
 
-  run(context: SanityRunContext): SanityCheckResult {
-    const directory = path.resolve(context.appRoot, this.input.directory)
+  constructor(input: ModuleCycleCheckInput) {
+    super(
+      DistCheck.parseInput(
+        MODULE_CYCLE_CHECK_NAME,
+        ModuleCycleCheckInputSchema,
+        input
+      )
+    )
+  }
+
+  run(context: DistRunContext): DistCheckResult {
+    const directory = path.resolve(context.projectRoot, this.input.directory)
 
     if (!pathExists(directory)) {
       return this.createResult([
@@ -51,9 +73,9 @@ class ModuleCycleCheck extends SanityCheck<ModuleCycleCheckInput> {
       ])
     }
 
-    const graph = buildModuleGraph(directory, this.input.extensions ?? [".js"])
+    const graph = buildModuleGraph(directory, this.input.extensions)
     const cycles = findModuleCycles(graph)
-    const findings: SanityFinding[] = cycles.map((cycle) => ({
+    const findings: DistFinding[] = cycles.map((cycle) => ({
       code: "MODULE_CYCLE_FOUND",
       details: [cycle.join(" -> ")],
       message: "Built module graph contains a static import cycle.",

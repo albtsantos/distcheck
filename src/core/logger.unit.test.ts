@@ -1,40 +1,44 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { SanityLogger } from "./logger"
+import { DistLogger } from "./logger"
 
-describe("SanityLogger", () => {
+describe("DistLogger", () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it("prints messages with the sanity prefix and level", () => {
+  it("prints messages with the distcheck prefix and level", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const warnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined)
     const errorSpy = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined)
-    const logger = new SanityLogger({ level: "debug" })
+    const logger = new DistLogger({ level: "debug" })
 
     logger.debug("debugging")
     logger.info("running")
     logger.warn("careful")
     logger.error("failed")
 
-    expect(logSpy).toHaveBeenNthCalledWith(1, "[sanity] DEBUG debugging")
-    expect(logSpy).toHaveBeenNthCalledWith(2, "[sanity] INFO running")
-    expect(warnSpy).toHaveBeenCalledWith("[sanity] WARN careful")
-    expect(errorSpy).toHaveBeenCalledWith("[sanity] ERROR failed")
+    expect(logSpy).toHaveBeenNthCalledWith(1, "[distcheck] DEBUG debugging")
+    expect(logSpy).toHaveBeenNthCalledWith(2, "[distcheck] INFO running")
+    expect(warnSpy).toHaveBeenCalledWith("[distcheck] WARN careful")
+    expect(errorSpy).toHaveBeenCalledWith("[distcheck] ERROR failed")
   })
 
   it("filters messages below the configured level", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const logger = new SanityLogger({ level: "warn" })
+    const warnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined)
+    const logger = new DistLogger({ level: "warn" })
 
     logger.info("hidden")
     logger.warn("visible")
 
     expect(logSpy).not.toHaveBeenCalled()
-    expect(warnSpy).toHaveBeenCalledWith("[sanity] WARN visible")
+    expect(warnSpy).toHaveBeenCalledWith("[distcheck] WARN visible")
   })
 })

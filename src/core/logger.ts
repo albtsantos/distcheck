@@ -1,32 +1,31 @@
 /* eslint-disable no-console */
 
-type SanityLoggerLevel = "debug" | "info" | "warn" | "error"
+type DistLoggerLevel = "debug" | "info" | "warn" | "error"
 
-const SANITY_LOGGER_LEVEL_PRIORITY: Record<SanityLoggerLevel, number> = {
+const DIST_LOGGER_LEVEL_PRIORITY: Record<DistLoggerLevel, number> = {
   debug: 10,
   info: 20,
   warn: 30,
   error: 40
 }
 
-type SanityLoggerOptions = {
+type DistLoggerOptions = {
   /**
    * Minimum level that should be printed. Defaults to `info`.
    */
-  level?: SanityLoggerLevel
+  level?: DistLoggerLevel
 }
 
 /**
- * Tiny console logger for deploy sanity checks.
+ * Tiny console logger for build output checks.
  *
- * This deliberately avoids the application logger package because sanity runs as
- * local/CI tooling before deploy. A fixed prefix and level keep Turborepo logs
- * easy to scan without pulling runtime logging concerns into config tooling.
+ * The checks run as local and CI tooling before a deploy, so a fixed prefix
+ * and level are all a pipeline log needs to stay easy to scan.
  */
-class SanityLogger {
-  private readonly level: SanityLoggerLevel
+class DistLogger {
+  private readonly level: DistLoggerLevel
 
-  constructor(options: SanityLoggerOptions = {}) {
+  constructor(options: DistLoggerOptions = {}) {
     this.level = options.level ?? "info"
   }
 
@@ -46,19 +45,19 @@ class SanityLogger {
     this.write("error", message)
   }
 
-  private shouldWrite(level: SanityLoggerLevel): boolean {
+  private shouldWrite(level: DistLoggerLevel): boolean {
     return (
-      SANITY_LOGGER_LEVEL_PRIORITY[level] >=
-      SANITY_LOGGER_LEVEL_PRIORITY[this.level]
+      DIST_LOGGER_LEVEL_PRIORITY[level] >=
+      DIST_LOGGER_LEVEL_PRIORITY[this.level]
     )
   }
 
-  private write(level: SanityLoggerLevel, message: string) {
+  private write(level: DistLoggerLevel, message: string) {
     if (!this.shouldWrite(level)) {
       return
     }
 
-    const formatted = `[sanity] ${level.toUpperCase()} ${message}`
+    const formatted = `[distcheck] ${level.toUpperCase()} ${message}`
 
     if (level === "error") {
       console.error(formatted)
@@ -74,5 +73,5 @@ class SanityLogger {
   }
 }
 
-export type { SanityLoggerLevel, SanityLoggerOptions }
-export { SanityLogger }
+export type { DistLoggerLevel, DistLoggerOptions }
+export { DistLogger }

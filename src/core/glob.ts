@@ -2,59 +2,65 @@
  * Escapes a literal string so it can be embedded inside a regular expression.
  */
 function escapeRegExp(value: string): string {
-  return value.replace(/[|\\{}()[\]^$+?.]/g, "\\$&")
+  return value.replace(/[|\\{}()[\]^$+?.*]/g, "\\$&")
 }
 
 /**
- * Converts the small glob subset needed by sanity checks into a RegExp source.
+ * Converts the small glob subset the checks need into a RegExp source.
  *
- * This is intentionally not a full glob implementation. The checks currently
- * need `*`, `?`, and `**` for build artifact policy rules, which keeps the
- * package dependency-free and predictable.
+ * This is intentionally not a full glob implementation. Build output policy
+ * rules and ignore files need `*`, `?`, and `**`, and supporting nothing else
+ * keeps matching predictable.
  */
 function globToRegExpSource(pattern: string): string {
   let source = ""
+  let index = 0
 
-  for (let index = 0; index < pattern.length; index += 1) {
+  while (index < pattern.length) {
     const character = pattern.charAt(index)
-    const nextCharacter = pattern.charAt(index + 1)
 
-    if (character === "*" && nextCharacter === "*") {
+    /**
+     * A double-star path segment spans any number of directories, none
+     * included, so a dotfile rule written under one also matches the dotfile
+     * at the root.
+     */
+    if (pattern.startsWith("**/", index)) {
+      source += "(?:.*/)?"
+      index += 3
+      continue
+    }
+
+    if (pattern.startsWith("**", index)) {
       source += ".*"
-      index += 1
+      index += 2
       continue
     }
 
     if (character === "*") {
       source += "[^/]*"
-      continue
-    }
-
-    if (character === "?") {
+    } else if (character === "?") {
       source += "[^/]"
-      continue
+    } else {
+      source += escapeRegExp(character)
     }
 
-    source += escapeRegExp(character)
+    index += 1
   }
 
   return source
 }
 
 /**
- * Matches a POSIX-style relative path against a sanity glob pattern.
- *
- * Recursive basename patterns also match files at the directory root, which is
- * the behavior we need for sensitive dotfile rules.
+ * Matches a POSIX-style relative path against a glob pattern. Backslashes in
+ * either are read as path separators.
  */
 function matchesGlob(relativePath: string, pattern: string): boolean {
   const normalizedPath = relativePath.replaceAll("\\", "/")
   const normalizedPattern = pattern.replaceAll("\\", "/")
-  const source = normalizedPattern.startsWith("**/")
-    ? `^(?:.*\\/)?${globToRegExpSource(normalizedPattern.slice(3))}$`
-    : `^${globToRegExpSource(normalizedPattern)}$`
 
-  return new RegExp(source).test(normalizedPath)
+  return new RegExp(`^${globToRegExpSource(normalizedPattern)}$`).test(
+    normalizedPath
+  )
 }
 
 export { matchesGlob }

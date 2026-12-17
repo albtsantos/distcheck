@@ -3,62 +3,85 @@ import os from "os"
 import path from "path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { SanityLogger } from "../core/logger"
+import { DistLogger } from "../core/logger"
 import { SourceMapCheck } from "./source-map"
 
-import type { SanityRunContext } from "../core/context"
+import type { DistRunContext } from "../core/context"
+import type { SourceMapCheckInput } from "./source-map"
 
 describe("SourceMapCheck", () => {
-  let workspaceRoot: string
-  let appRoot: string
+  let projectRoot: string
+  let assetsDirectory: string
 
   beforeEach(() => {
-    workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sanity-maps-"))
-    appRoot = path.join(workspaceRoot, "apps", "platform")
-    fs.mkdirSync(path.join(appRoot, "build", "client", "assets"), {
-      recursive: true
-    })
+    projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "distcheck-maps-"))
+    assetsDirectory = path.join(projectRoot, "build", "client", "assets")
+    fs.mkdirSync(assetsDirectory, { recursive: true })
   })
 
   afterEach(() => {
-    fs.rmSync(workspaceRoot, { recursive: true, force: true })
+    fs.rmSync(projectRoot, { recursive: true, force: true })
   })
 
-  it("fails when source map files are present", async () => {
-    fs.writeFileSync(
-      path.join(appRoot, "build", "client", "assets", "entry.js.map"),
-      "{}"
-    )
+  it("fails when source map files are present", () => {
+    fs.writeFileSync(path.join(assetsDirectory, "entry.js.map"), "{}")
 
-    const result = await new SourceMapCheck({
+    const result = new SourceMapCheck({
       directory: "build/client"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
 
     expect(result.findings).toStrictEqual([
-      expect.objectContaining({
+      {
         code: "SOURCE_MAP_FOUND",
+        filePath: path.join(assetsDirectory, "entry.js.map"),
+        message: "Source map file found in build/client.",
         severity: "error"
-      })
+      }
     ])
   })
 
-  it("passes when source map files are absent", async () => {
+  it("fails when a bundle embeds its source map", () => {
     fs.writeFileSync(
-      path.join(appRoot, "build", "client", "assets", "entry.js"),
-      "export {}"
+      path.join(assetsDirectory, "entry.js"),
+      [
+        "export {}",
+        "//# sourceMappingURL=data:application/json;base64,e30="
+      ].join("\n")
+    )
+    fs.writeFileSync(
+      path.join(assetsDirectory, "style.css"),
+      "body{}/*# sourceMappingURL=data:application/json;base64,e30= */"
     )
 
-    const result = await new SourceMapCheck({
+    const result = new SourceMapCheck({
       directory: "build/client"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
+
+    expect(
+      result.findings.map((finding) => [finding.code, finding.filePath])
+    ).toStrictEqual([
+      ["SOURCE_MAP_INLINE_FOUND", path.join(assetsDirectory, "entry.js")],
+      ["SOURCE_MAP_INLINE_FOUND", path.join(assetsDirectory, "style.css")]
+    ])
+  })
+
+  it("passes when no map is shipped, even if a bundle still names one", () => {
+    fs.writeFileSync(
+      path.join(assetsDirectory, "entry.js"),
+      ["export {}", "//# sourceMappingURL=entry.js.map"].join("\n")
+    )
+
+    const result = new SourceMapCheck({
+      directory: "build/client"
+    }).run(createContext(projectRoot))
 
     expect(result.findings).toStrictEqual([])
   })
 
-  it("reports a missing client build output directory", async () => {
-    const result = await new SourceMapCheck({
+  it("reports a missing build output directory", () => {
+    const result = new SourceMapCheck({
       directory: "missing/client"
-    }).run(createContext(workspaceRoot, appRoot))
+    }).run(createContext(projectRoot))
 
     expect(result.findings).toStrictEqual([
       {
@@ -68,15 +91,21 @@ describe("SourceMapCheck", () => {
       }
     ])
   })
+
+  it("refuses options it does not know", () => {
+    expect(
+      () =>
+        new SourceMapCheck({
+          directory: "build/client",
+          dir: "build/client"
+        } as unknown as SourceMapCheckInput)
+    ).toThrow(/Invalid source-map options/)
+  })
 })
 
-function createContext(
-  workspaceRoot: string,
-  appRoot: string
-): SanityRunContext {
+function createContext(projectRoot: string): DistRunContext {
   return {
-    appRoot,
-    logger: new SanityLogger({ level: "error" }),
-    workspaceRoot
+    logger: new DistLogger({ level: "error" }),
+    projectRoot
   }
 }

@@ -1,27 +1,22 @@
-import type { SanityLogger } from "./logger"
+import type { DistLogger } from "./logger"
 
 /**
- * Runtime context shared by every sanity check in one CLI invocation.
+ * Runtime context shared by every check in one run.
  *
- * Keep this shape intentionally small. Checks should receive app-specific
- * policy through their constructor input and use context only for runtime
- * locations and logging.
+ * Keep this shape intentionally small. Checks receive their policy through
+ * constructor input and use context only for the runtime location and logging.
  */
-type SanityRunContext = {
+type DistRunContext = {
   /**
-   * Absolute path to the app being checked, such as `<repo>/apps/platform`.
+   * Console logger for standardized output.
    */
-  appRoot: string
+  logger: DistLogger
 
   /**
-   * Console logger for standardized sanity output.
+   * Absolute path to the project being checked: the directory that holds the
+   * config file. Every path a check is configured with resolves against it.
    */
-  logger: SanityLogger
-
-  /**
-   * Absolute monorepo root, used for stable relative paths in logs.
-   */
-  workspaceRoot: string
+  projectRoot: string
 }
 
-export type { SanityRunContext }
+export type { DistRunContext }

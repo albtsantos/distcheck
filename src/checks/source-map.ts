@@ -1,30 +1,58 @@
+import fs from "fs"
 import path from "path"
+import * as z from "zod"
 
-import { SanityCheck } from "../core/check"
-import { getRelativePath, pathExists, walkFiles } from "../core/files"
+import { DistCheck } from "../core/check"
+import {
+  getRelativePath,
+  isTextFilePath,
+  pathExists,
+  walkFiles
+} from "../core/files"
 
-import type { SanityRunContext } from "../core/context"
-import type { SanityCheckResult, SanityFinding } from "../core/result"
+import type { DistRunContext } from "../core/context"
+import type { DistCheckResult, DistFinding } from "../core/result"
 
-type SourceMapCheckInput = {
-  /**
-   * App-root-relative build output directory that should not contain maps.
-   */
-  directory: string
-}
+const SOURCE_MAP_CHECK_NAME = "source-map"
+const SOURCE_MAP_EXTENSION = ".map"
 
 /**
- * Fails when source map files are present in deployable client output.
- *
- * `apps/platform` already had this policy as a standalone deploy script. Keeping
- * it as a sanity check lets deploys depend on one Turborepo task while preserving
- * the original guardrail.
+ * A `sourceMappingURL` comment whose map is embedded as a data URL. A comment
+ * that only names a map file is harmless once that file is not shipped.
  */
-class SourceMapCheck extends SanityCheck<SourceMapCheckInput> {
-  readonly name = "source-map"
+const INLINE_SOURCE_MAP_PATTERN = /(?:\/\/|\/\*)[#@]\s*sourceMappingURL=data:/
 
-  run(context: SanityRunContext): SanityCheckResult {
-    const directory = path.resolve(context.appRoot, this.input.directory)
+const SourceMapCheckInputSchema = z.strictObject({
+  /**
+   * Project-root-relative build output directory that should not contain maps.
+   */
+  directory: z.string().min(1)
+})
+
+type SourceMapCheckInput = z.input<typeof SourceMapCheckInputSchema>
+
+/**
+ * Fails when deployable output carries source maps, as `.map` files or
+ * embedded in a bundle, since either hands the original source to anyone who
+ * can load the output.
+ */
+class SourceMapCheck extends DistCheck<
+  z.output<typeof SourceMapCheckInputSchema>
+> {
+  readonly name = SOURCE_MAP_CHECK_NAME
+
+  constructor(input: SourceMapCheckInput) {
+    super(
+      DistCheck.parseInput(
+        SOURCE_MAP_CHECK_NAME,
+        SourceMapCheckInputSchema,
+        input
+      )
+    )
+  }
+
+  run(context: DistRunContext): DistCheckResult {
+    const directory = path.resolve(context.projectRoot, this.input.directory)
 
     if (!pathExists(directory)) {
       return this.createResult([
@@ -36,17 +64,32 @@ class SourceMapCheck extends SanityCheck<SourceMapCheckInput> {
       ])
     }
 
-    const findings: SanityFinding[] = walkFiles(directory)
-      .filter((filePath) => filePath.endsWith(".map"))
-      .map((filePath) => ({
-        code: "SOURCE_MAP_FOUND",
-        filePath,
-        message: `Source map file found in ${getRelativePath(
-          context.appRoot,
-          directory
-        )}.`,
-        severity: "error"
-      }))
+    const location = getRelativePath(context.projectRoot, directory)
+    const findings: DistFinding[] = []
+
+    for (const filePath of walkFiles(directory)) {
+      if (filePath.endsWith(SOURCE_MAP_EXTENSION)) {
+        findings.push({
+          code: "SOURCE_MAP_FOUND",
+          filePath,
+          message: `Source map file found in ${location}.`,
+          severity: "error"
+        })
+        continue
+      }
+
+      if (
+        isTextFilePath(filePath) &&
+        INLINE_SOURCE_MAP_PATTERN.test(fs.readFileSync(filePath, "utf8"))
+      ) {
+        findings.push({
+          code: "SOURCE_MAP_INLINE_FOUND",
+          filePath,
+          message: `Inline source map found in ${location}.`,
+          severity: "error"
+        })
+      }
+    }
 
     return this.createResult(findings)
   }

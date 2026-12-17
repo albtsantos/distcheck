@@ -1,75 +1,108 @@
 import crypto from "crypto"
 import fs from "fs"
 import path from "path"
+import * as z from "zod"
 
-import { SanityCheck } from "../core/check"
+import { DistCheck } from "../core/check"
 import {
+  DEFAULT_TEXT_EXTENSIONS,
   getRelativePath,
   isTextFilePath,
   pathExists,
   walkFiles
 } from "../core/files"
 
-import type { SanityRunContext } from "../core/context"
-import type { SanityCheckResult, SanityFinding } from "../core/result"
+import type { DistRunContext } from "../core/context"
+import type { DistCheckResult, DistFinding } from "../core/result"
+
+const CLIENT_SECRET_SCAN_CHECK_NAME = "client-secret-scan"
+const DEFAULT_MINIMUM_SECRET_LENGTH = 12
 
 /**
- * Secret source file that feeds the client bundle scanner.
- *
- * `.dev.vars` carries local values and should scan names plus sufficiently long
- * values. Template files such as `.dev.vars.tpl` are useful for names only.
+ * One dotenv assignment: an optional `export`, the name, and a value that is
+ * double-quoted, single-quoted, backtick-quoted, or bare up to a `#` comment.
+ * A quoted value may span lines, as a private key does. Anything else in the
+ * file, such as comments, blank lines, and template notes, matches nothing
+ * and is skipped.
  */
-type ClientSecretScanSecretFile = {
+const ASSIGNMENT_PATTERN =
+  /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|`([^`]*)`|([^\r\n#]*?))[ \t]*(?:#[^\r\n]*)?\r?$/gm
+
+/**
+ * Secret source file that feeds the client output scanner.
+ *
+ * A file of local values such as `.dev.vars` contributes names plus values.
+ * A committed template such as `.dev.vars.tpl` is useful for names only.
+ */
+const ClientSecretScanSecretFileSchema = z.strictObject({
   /**
-   * App-root-relative path to the dotenv-style file.
+   * Project-root-relative path to the dotenv-style file.
    */
-  path: string
+  path: z.string().min(1),
 
   /**
    * Whether missing this file should fail the check.
    */
-  required?: boolean
+  required: z.boolean().default(false),
 
   /**
    * Whether parsed values from this file should be scanned in client output.
    */
-  scanValues?: boolean
-}
+  scanValues: z.boolean().default(true)
+})
 
-type ClientSecretScanCheckInput = {
+const ClientSecretScanCheckInputSchema = z.strictObject({
   /**
-   * Additional allowlist patterns for generated or grouped public keys.
+   * Additional allowlist patterns for generated or grouped public names.
    */
-  allowedSecretNamePatterns?: readonly RegExp[]
+  allowedSecretNamePatterns: z
+    .array(z.instanceof(RegExp))
+    .readonly()
+    .default([]),
 
   /**
    * Explicit public-client allowlist.
    *
-   * Every parsed secret name is blocked by default. New variables become safe
-   * only when the app profile deliberately allows them here.
+   * Every parsed secret name is blocked by default. A variable becomes safe
+   * only when the config deliberately allows it here.
    */
-  allowedSecretNames: readonly string[]
+  allowedSecretNames: z.array(z.string().min(1)).readonly(),
 
   /**
-   * App-root-relative client output directory to scan.
+   * Project-root-relative client output directory to scan.
    */
-  directory: string
+  directory: z.string().min(1),
 
   /**
-   * Minimum value length before scanning literal values. Defaults to 12.
+   * Minimum value length before scanning literal values. Shorter values, such
+   * as `true` or a port, appear in any bundle by coincidence.
    */
-  minimumSecretLength?: number
+  minimumSecretLength: z.int().min(1).default(DEFAULT_MINIMUM_SECRET_LENGTH),
 
   /**
    * Dotenv-style files that define blocked secret names and optional values.
    */
-  secretFiles: readonly ClientSecretScanSecretFile[]
+  secretFiles: z
+    .array(ClientSecretScanSecretFileSchema)
+    .min(1, "declare at least one secret file")
+    .readonly(),
 
   /**
-   * Text file extensions to scan inside the client output directory.
+   * Text file extensions to scan inside the client output directory, each
+   * with its leading dot. The empty string covers files without one.
    */
-  textExtensions?: readonly string[]
-}
+  textExtensions: z
+    .array(z.string())
+    .readonly()
+    .default(DEFAULT_TEXT_EXTENSIONS)
+})
+
+type ClientSecretScanSecretFile = z.input<
+  typeof ClientSecretScanSecretFileSchema
+>
+type ClientSecretScanCheckInput = z.input<
+  typeof ClientSecretScanCheckInputSchema
+>
 
 type ParsedSecretVariable = {
   filePath: string
@@ -78,27 +111,41 @@ type ParsedSecretVariable = {
   value: string
 }
 
+/**
+ * A blocked secret name, the file that first declared it, and every value
+ * long enough to search for.
+ */
 type SecretScanCandidate = {
   filePath: string
   name: string
-  value?: string
+  values: string[]
 }
-
-const DEFAULT_MINIMUM_SECRET_LENGTH = 12
 
 /**
  * Scans client build output for server-only secret names and literal values.
  *
  * The important default is fail-closed: all variables from configured secret
- * files are blocked unless the app profile explicitly allowlists a name. This
+ * files are blocked unless the config explicitly allowlists a name. This
  * avoids relying on engineers to remember to add new server secrets to a
  * separate denylist.
  */
-class ClientSecretScanCheck extends SanityCheck<ClientSecretScanCheckInput> {
-  readonly name = "client-secret-scan"
+class ClientSecretScanCheck extends DistCheck<
+  z.output<typeof ClientSecretScanCheckInputSchema>
+> {
+  readonly name = CLIENT_SECRET_SCAN_CHECK_NAME
 
-  run(context: SanityRunContext): SanityCheckResult {
-    const directory = path.resolve(context.appRoot, this.input.directory)
+  constructor(input: ClientSecretScanCheckInput) {
+    super(
+      DistCheck.parseInput(
+        CLIENT_SECRET_SCAN_CHECK_NAME,
+        ClientSecretScanCheckInputSchema,
+        input
+      )
+    )
+  }
+
+  run(context: DistRunContext): DistCheckResult {
+    const directory = path.resolve(context.projectRoot, this.input.directory)
 
     if (!pathExists(directory)) {
       return this.createResult([
@@ -110,7 +157,6 @@ class ClientSecretScanCheck extends SanityCheck<ClientSecretScanCheckInput> {
       ])
     }
 
-    const secretVariables = this.readSecretVariables(context)
     const missingRequiredSecretFileFindings =
       this.getMissingRequiredSecretFileFindings(context)
 
@@ -118,28 +164,43 @@ class ClientSecretScanCheck extends SanityCheck<ClientSecretScanCheckInput> {
       return this.createResult(missingRequiredSecretFileFindings)
     }
 
-    const secretCandidates = secretVariables
-      .filter((variable) => !this.isAllowedSecretName(variable.name))
-      .map((variable) => ({
-        filePath: variable.filePath,
-        name: variable.name,
-        value: this.shouldScanValue(variable) ? variable.value : undefined
-      }))
+    const secretVariables = this.readSecretVariables(context)
 
-    const findings = this.scanClientFiles(context, directory, secretCandidates)
+    /**
+     * Passing here would report a clean scan that never looked for anything,
+     * which is what a pipeline without its secret files would otherwise do.
+     */
+    if (secretVariables.length === 0) {
+      return this.createResult([
+        {
+          code: "CLIENT_SECRET_NAMES_MISSING",
+          message:
+            "No secret names were read from the configured secret files, so nothing was scanned.",
+          severity: "warning"
+        }
+      ])
+    }
+
+    const secretCandidates = this.getSecretCandidates(secretVariables)
+    const findings = this.scanClientFiles(directory, secretCandidates)
+
+    context.logger.debug(
+      `Scanned ${secretCandidates.length} blocked secret name(s) in ${getRelativePath(
+        context.projectRoot,
+        directory
+      )}.`
+    )
 
     return this.createResult(findings)
   }
 
-  private readSecretVariables(
-    context: SanityRunContext
-  ): ParsedSecretVariable[] {
+  private readSecretVariables(context: DistRunContext): ParsedSecretVariable[] {
     return this.input.secretFiles.flatMap((secretFile) => {
-      const filePath = path.resolve(context.appRoot, secretFile.path)
+      const filePath = path.resolve(context.projectRoot, secretFile.path)
 
       if (!pathExists(filePath)) {
         context.logger.debug(
-          `Secret file ${getRelativePath(context.appRoot, filePath)} does not exist.`
+          `Secret file ${getRelativePath(context.projectRoot, filePath)} does not exist.`
         )
         return []
       }
@@ -147,17 +208,17 @@ class ClientSecretScanCheck extends SanityCheck<ClientSecretScanCheckInput> {
       return parseSecretFile(
         fs.readFileSync(filePath, "utf8"),
         filePath,
-        secretFile.scanValues ?? true
+        secretFile.scanValues
       )
     })
   }
 
   private getMissingRequiredSecretFileFindings(
-    context: SanityRunContext
-  ): SanityFinding[] {
+    context: DistRunContext
+  ): DistFinding[] {
     return this.input.secretFiles
       .filter((secretFile) => secretFile.required)
-      .map((secretFile) => path.resolve(context.appRoot, secretFile.path))
+      .map((secretFile) => path.resolve(context.projectRoot, secretFile.path))
       .filter((filePath) => !pathExists(filePath))
       .map((filePath) => ({
         code: "SECRET_FILE_MISSING",
@@ -167,33 +228,59 @@ class ClientSecretScanCheck extends SanityCheck<ClientSecretScanCheckInput> {
       }))
   }
 
+  /**
+   * Blocked names in the order the secret files declare them. A name several
+   * files declare is scanned once, for every scannable value it holds.
+   */
+  private getSecretCandidates(
+    secretVariables: readonly ParsedSecretVariable[]
+  ): SecretScanCandidate[] {
+    const candidates = new Map<string, SecretScanCandidate>()
+
+    for (const variable of secretVariables) {
+      if (this.isAllowedSecretName(variable.name)) continue
+
+      const candidate = candidates.get(variable.name) ?? {
+        filePath: variable.filePath,
+        name: variable.name,
+        values: []
+      }
+
+      if (
+        this.shouldScanValue(variable) &&
+        !candidate.values.includes(variable.value)
+      ) {
+        candidate.values.push(variable.value)
+      }
+
+      candidates.set(variable.name, candidate)
+    }
+
+    return [...candidates.values()]
+  }
+
   private isAllowedSecretName(name: string): boolean {
     return (
       this.input.allowedSecretNames.includes(name) ||
-      Boolean(
-        this.input.allowedSecretNamePatterns?.some((pattern) => {
-          pattern.lastIndex = 0
-          return pattern.test(name)
-        })
-      )
+      this.input.allowedSecretNamePatterns.some((pattern) => {
+        pattern.lastIndex = 0
+        return pattern.test(name)
+      })
     )
   }
 
   private shouldScanValue(variable: ParsedSecretVariable): boolean {
     return (
       variable.scanValue &&
-      variable.value.length >=
-        (this.input.minimumSecretLength ?? DEFAULT_MINIMUM_SECRET_LENGTH)
+      variable.value.length >= this.input.minimumSecretLength
     )
   }
 
   private scanClientFiles(
-    context: SanityRunContext,
     directory: string,
     secretCandidates: readonly SecretScanCandidate[]
-  ): SanityFinding[] {
-    const findings: SanityFinding[] = []
-    const seenFindings = new Set<string>()
+  ): DistFinding[] {
+    const findings: DistFinding[] = []
 
     for (const filePath of walkFiles(directory)) {
       if (!isTextFilePath(filePath, this.input.textExtensions)) {
@@ -203,167 +290,77 @@ class ClientSecretScanCheck extends SanityCheck<ClientSecretScanCheckInput> {
       const content = fs.readFileSync(filePath, "utf8")
 
       for (const candidate of secretCandidates) {
-        this.addSecretNameFinding({
-          candidate,
-          content,
-          filePath,
-          findings,
-          seenFindings
-        })
-        this.addSecretValueFinding({
-          candidate,
-          content,
-          filePath,
-          findings,
-          seenFindings
-        })
+        if (containsSecretName(content, candidate.name)) {
+          findings.push({
+            code: "CLIENT_SECRET_NAME_FOUND",
+            details: [
+              `Secret definition: ${path.basename(candidate.filePath)}`
+            ],
+            filePath,
+            message: `Client bundle references blocked secret name ${candidate.name}.`,
+            severity: "error"
+          })
+        }
+
+        const leakedValue = candidate.values.find((value) =>
+          containsSecretValue(content, value)
+        )
+
+        if (leakedValue !== undefined) {
+          findings.push({
+            code: "CLIENT_SECRET_VALUE_FOUND",
+            details: [
+              `Secret fingerprint: ${getSecretFingerprint(leakedValue)}`
+            ],
+            filePath,
+            message: `Client bundle contains the value for blocked secret ${candidate.name}.`,
+            severity: "error"
+          })
+        }
       }
     }
 
-    context.logger.debug(
-      `Scanned ${secretCandidates.length} blocked secret name(s) in ${getRelativePath(
-        context.appRoot,
-        directory
-      )}.`
-    )
-
     return findings
-  }
-
-  private addSecretNameFinding({
-    candidate,
-    content,
-    filePath,
-    findings,
-    seenFindings
-  }: {
-    candidate: SecretScanCandidate
-    content: string
-    filePath: string
-    findings: SanityFinding[]
-    seenFindings: Set<string>
-  }) {
-    if (!containsSecretName(content, candidate.name)) {
-      return
-    }
-
-    const findingKey = `name:${candidate.name}:${filePath}`
-
-    if (seenFindings.has(findingKey)) {
-      return
-    }
-
-    seenFindings.add(findingKey)
-    findings.push({
-      code: "CLIENT_SECRET_NAME_FOUND",
-      details: [`Secret definition: ${path.basename(candidate.filePath)}`],
-      filePath,
-      message: `Client bundle references blocked secret name ${candidate.name}.`,
-      severity: "error"
-    })
-  }
-
-  private addSecretValueFinding({
-    candidate,
-    content,
-    filePath,
-    findings,
-    seenFindings
-  }: {
-    candidate: SecretScanCandidate
-    content: string
-    filePath: string
-    findings: SanityFinding[]
-    seenFindings: Set<string>
-  }) {
-    if (!candidate.value || !content.includes(candidate.value)) {
-      return
-    }
-
-    const findingKey = `value:${candidate.name}:${filePath}`
-
-    if (seenFindings.has(findingKey)) {
-      return
-    }
-
-    seenFindings.add(findingKey)
-    findings.push({
-      code: "CLIENT_SECRET_VALUE_FOUND",
-      details: [`Secret fingerprint: ${getSecretFingerprint(candidate.value)}`],
-      filePath,
-      message: `Client bundle contains the value for blocked secret ${candidate.name}.`,
-      severity: "error"
-    })
   }
 }
 
+/**
+ * Parses the assignments of a dotenv-style file the way the tools that load
+ * one read it, without becoming a shell parser. Lines it does not understand
+ * are skipped, so they never break a deploy.
+ */
 function parseSecretFile(
   content: string,
   filePath: string,
   scanValue: boolean
 ): ParsedSecretVariable[] {
-  return content
-    .split(/\r?\n/)
-    .map((line) => parseSecretLine(line, filePath, scanValue))
-    .filter((variable): variable is ParsedSecretVariable => Boolean(variable))
+  const variables: ParsedSecretVariable[] = []
+
+  for (const match of content.matchAll(ASSIGNMENT_PATTERN)) {
+    const [, name, doubleQuoted, singleQuoted, backtickQuoted, bare] = match
+
+    if (name === undefined) continue
+
+    variables.push({
+      filePath,
+      name,
+      scanValue,
+      value:
+        doubleQuoted === undefined
+          ? (singleQuoted ?? backtickQuoted ?? bare ?? "").trim()
+          : expandEscapedNewlines(doubleQuoted)
+    })
+  }
+
+  return variables
 }
 
 /**
- * Parses one dotenv-style assignment.
- *
- * The parser intentionally handles the syntax used by `.dev.vars` without
- * becoming a full shell parser. Unsupported lines are ignored so comments,
- * blank lines, and template notes do not break deploy sanity.
+ * Only a double-quoted value has its `\n` and `\r` read as line breaks, which
+ * is how a multi-line key is usually kept on one line.
  */
-function parseSecretLine(
-  line: string,
-  filePath: string,
-  scanValue: boolean
-): ParsedSecretVariable | undefined {
-  const trimmedLine = line.trim()
-
-  if (!trimmedLine || trimmedLine.startsWith("#")) {
-    return undefined
-  }
-
-  const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(
-    trimmedLine
-  )
-
-  if (!match) {
-    return undefined
-  }
-
-  const [, name, rawValue] = match
-
-  if (!name || rawValue === undefined) {
-    return undefined
-  }
-
-  return {
-    filePath,
-    name,
-    scanValue,
-    value: normalizeSecretValue(rawValue)
-  }
-}
-
-/**
- * Removes one matching pair of surrounding single or double quotes.
- */
-function normalizeSecretValue(value: string): string {
-  const trimmedValue = value.trim()
-  const quote = trimmedValue[0]
-
-  if (
-    quote &&
-    (quote === `"` || quote === "'") &&
-    trimmedValue.endsWith(quote)
-  ) {
-    return trimmedValue.slice(1, -1)
-  }
-
-  return trimmedValue
+function expandEscapedNewlines(value: string): string {
+  return value.replaceAll("\\n", "\n").replaceAll("\\r", "\r")
 }
 
 /**
@@ -383,7 +380,7 @@ function getSecretFingerprint(value: string): string {
  * Returns whether a secret variable name appears as a standalone identifier.
  *
  * This avoids false positives for public aliases such as
- * `NEXT_PUBLIC_WORKER_ENV` when `WORKER_ENV` is blocked.
+ * `NEXT_PUBLIC_RUNTIME_ENV` when `RUNTIME_ENV` is blocked.
  */
 function containsSecretName(content: string, name: string): boolean {
   let index = content.indexOf(name)
@@ -409,11 +406,23 @@ function isSecretNameCharacter(character: string): boolean {
   return /^[A-Za-z0-9_]$/.test(character)
 }
 
+/**
+ * Returns whether a secret value appears in client output, as written or as a
+ * bundler writes it inside a string literal, where quotes, backslashes, and
+ * line breaks are escaped.
+ */
+function containsSecretValue(content: string, value: string): boolean {
+  return (
+    content.includes(value) ||
+    content.includes(JSON.stringify(value).slice(1, -1))
+  )
+}
+
 export type { ClientSecretScanCheckInput, ClientSecretScanSecretFile }
 export {
   ClientSecretScanCheck,
   containsSecretName,
+  containsSecretValue,
   getSecretFingerprint,
-  normalizeSecretValue,
   parseSecretFile
 }

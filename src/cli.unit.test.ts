@@ -3,79 +3,134 @@ import os from "os"
 import path from "path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createSanityProgram } from "./cli"
+import { createDistCheckProgram } from "./cli"
 
-describe("sanity CLI", () => {
-  let workspaceRoot: string
+describe("distcheck CLI", () => {
+  let projectRoot: string
+  let exitCodes: number[]
 
   beforeEach(() => {
-    workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sanity-cli-"))
+    projectRoot = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "distcheck-cli-"))
+    )
+    exitCodes = []
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
-    fs.rmSync(workspaceRoot, { recursive: true, force: true })
+    fs.rmSync(projectRoot, { recursive: true, force: true })
   })
 
-  it("runs a registered app and leaves the exit code unset on success", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
-    const exitCodes: number[] = []
-    const appRoot = createCleanPlatformApp(workspaceRoot)
+  function writeConfig(fileName: string, findings: string) {
+    fs.writeFileSync(
+      path.join(projectRoot, fileName),
+      `export default {
+  checks: [
+    {
+      name: "probe",
+      run: ({ projectRoot }) => ({
+        checkName: "probe",
+        findings: ${findings}
+      })
+    }
+  ]
+}
+`
+    )
+  }
 
-    await createSanityProgram({
-      cwd: workspaceRoot,
+  async function run(args: readonly string[], cwd = projectRoot) {
+    await createDistCheckProgram({
+      cwd,
       setExitCode: (exitCode) => exitCodes.push(exitCode)
-    }).parseAsync(
-      [
-        "node",
-        "deploy-sanity",
-        "platform",
-        "--workspace-root",
-        workspaceRoot,
-        "--app-root",
-        appRoot
-      ],
-      { from: "node" }
+    }).parseAsync(["node", "distcheck", ...args], { from: "node" })
+  }
+
+  it("runs the config in the working directory and leaves the exit code unset on success", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+    writeConfig("distcheck.config.mjs", "[]")
+    await run([])
+
+    expect(exitCodes).toStrictEqual([])
+    expect(logSpy).toHaveBeenCalledWith(
+      "[distcheck] INFO Build output checks passed."
+    )
+  })
+
+  it("resolves the project root from the config file, wherever it runs from", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+    writeConfig(
+      "distcheck.config.mjs",
+      `[{ message: projectRoot, severity: "info" }]`
+    )
+    await run(
+      ["--config", path.join(projectRoot, "distcheck.config.mjs")],
+      os.tmpdir()
     )
 
     expect(exitCodes).toStrictEqual([])
-    expect(logSpy).toHaveBeenCalledWith("[sanity] INFO platform sanity passed.")
+    expect(logSpy).toHaveBeenCalledWith(
+      `[distcheck] INFO [probe] ${projectRoot}`
+    )
   })
 
-  it("sets a failing exit code for unknown apps", async () => {
+  it("sets a failing exit code when a check reports an error", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined)
     const errorSpy = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined)
-    const exitCodes: number[] = []
 
-    await createSanityProgram({
-      cwd: workspaceRoot,
-      setExitCode: (exitCode) => exitCodes.push(exitCode)
-    }).parseAsync(["node", "deploy-sanity", "unknown"], { from: "node" })
+    writeConfig(
+      "distcheck.config.mjs",
+      `[{ message: "leaked", severity: "error" }]`
+    )
+    await run([])
+
+    expect(exitCodes).toStrictEqual([1])
+    expect(errorSpy).toHaveBeenLastCalledWith(
+      "[distcheck] ERROR Build output checks failed."
+    )
+  })
+
+  it("stays green when a check only warns", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const warnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined)
+
+    writeConfig(
+      "distcheck.config.mjs",
+      `[{ message: "heads up", severity: "warning" }]`
+    )
+    await run([])
+
+    expect(exitCodes).toStrictEqual([])
+    expect(warnSpy).toHaveBeenCalledWith("[distcheck] WARN [probe] heads up")
+  })
+
+  it("sets a failing exit code and says why when there is no config", async () => {
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined)
+
+    await run([])
 
     expect(exitCodes).toStrictEqual([1])
     expect(errorSpy).toHaveBeenCalledWith(
-      '[sanity] ERROR Unknown sanity app "unknown". Available apps: platform, content, studio.'
+      `[distcheck] ERROR No config file found in ${projectRoot}. Create distcheck.config.ts or pass --config <path>.`
+    )
+  })
+
+  it("prints debug logs with --verbose", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+    writeConfig("distcheck.config.mjs", "[]")
+    await run(["--verbose"])
+
+    expect(logSpy).toHaveBeenCalledWith(
+      `[distcheck] DEBUG Using ${path.join(projectRoot, "distcheck.config.mjs")}`
     )
   })
 })
-
-function createCleanPlatformApp(workspaceRoot: string): string {
-  const appRoot = path.join(workspaceRoot, "apps", "platform")
-
-  fs.mkdirSync(path.join(appRoot, "build", "client", "assets"), {
-    recursive: true
-  })
-  fs.mkdirSync(path.join(appRoot, "build", "server"), { recursive: true })
-  fs.writeFileSync(path.join(appRoot, ".dev.vars.tpl"), "WORKOS_API_KEY=\n")
-  fs.writeFileSync(
-    path.join(appRoot, "build", "client", "assets", "entry.js"),
-    "export const client = true;"
-  )
-  fs.writeFileSync(
-    path.join(appRoot, "build", "server", "index.js"),
-    "export const worker = true;"
-  )
-
-  return appRoot
-}

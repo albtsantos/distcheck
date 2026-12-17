@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { getFindingsBySeverity, hasErrorFindings } from "./result"
 
-import type { SanityAppResult } from "./result"
+import type { DistRunResult } from "./result"
 
 describe("result helpers", () => {
   it("collects findings by severity across all checks", () => {
@@ -20,16 +20,20 @@ describe("result helpers", () => {
     expect(hasErrorFindings(createResult())).toBe(true)
     expect(
       hasErrorFindings({
-        appName: "platform",
-        checkResults: [{ checkName: "source-map", findings: [] }]
+        checkResults: [
+          { checkName: "source-map", findings: [] },
+          {
+            checkName: "build-output-policy",
+            findings: [{ message: "warned", severity: "warning" }]
+          }
+        ]
       })
     ).toBe(false)
   })
 })
 
-function createResult(): SanityAppResult {
+function createResult(): DistRunResult {
   return {
-    appName: "platform",
     checkResults: [
       {
         checkName: "client-secret-scan",

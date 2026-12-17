@@ -1,7 +1,8 @@
 import fs from "fs"
 import path from "path"
+import * as z from "zod"
 
-import { SanityCheck } from "../core/check"
+import { DistCheck } from "../core/check"
 import {
   getRelativePath,
   normalizePath,
@@ -9,13 +10,12 @@ import {
   walkFiles
 } from "../core/files"
 import { matchesGlob } from "../core/glob"
+import { DIST_FINDING_SEVERITIES } from "../core/result"
 
-import type { SanityRunContext } from "../core/context"
-import type {
-  SanityCheckResult,
-  SanityFinding,
-  SanityFindingSeverity
-} from "../core/result"
+import type { DistRunContext } from "../core/context"
+import type { DistCheckResult, DistFinding } from "../core/result"
+
+const BUILD_OUTPUT_POLICY_CHECK_NAME = "build-output-policy"
 
 /**
  * Declarative rule for files that should be guarded in build output.
@@ -23,71 +23,91 @@ import type {
  * Use this for artifact hygiene that is not tied to one specialized scanner,
  * such as generated dotfiles or provider config files.
  */
-type BuildOutputPolicyRule = {
+const BuildOutputPolicyRuleSchema = z.strictObject({
   /**
    * Stable finding code emitted when a matched path violates policy.
    */
-  code: string
+  code: z.string().min(1),
 
   /**
    * Human-readable finding message.
    */
-  message: string
+  message: z.string().min(1),
 
   /**
    * Glob path evaluated relative to the configured output directory.
    */
-  path: string
+  path: z.string().min(1),
 
   /**
    * Finding severity to emit when no ignore file is configured.
    *
-   * Rules with an ignore file always emit errors because the configured guard is
-   * missing for an existing file.
+   * Rules with an ignore file always emit errors because the configured guard
+   * is missing for an existing file.
    */
-  severity?: SanityFindingSeverity
-}
+  severity: z.enum(DIST_FINDING_SEVERITIES).default("warning")
+})
 
-type BuildOutputPolicyIgnoreFileBase = "appRoot" | "outputDirectory"
-
-type BuildOutputPolicyCheckInput = {
+const BuildOutputPolicyCheckInputSchema = z.strictObject({
   /**
-   * App-root-relative output directory to inspect.
+   * Project-root-relative output directory to inspect.
    */
-  directory: string
+  directory: z.string().min(1),
 
   /**
-   * Ignore file that must cover existing matched paths.
-   *
-   * Defaults to the output directory so app profiles can use generated deploy
-   * files such as `.assetsignore`. Use `ignoreFileBase: "appRoot"` when the
-   * governed output directory is fully generated and the ignore policy must be
-   * source-owned.
+   * Ignore file that must cover existing matched paths, such as the
+   * `.assetsignore` a deploy reads. An entry covers a file when it equals the
+   * file's path inside the output directory or matches it as a glob.
    */
-  ignoreFile?: string
+  ignoreFile: z.string().min(1).optional(),
 
   /**
    * Base directory used to resolve `ignoreFile`.
+   *
+   * Defaults to the output directory, where generated deploy files live. Use
+   * `projectRoot` when the output directory is fully generated and the ignore
+   * policy must be source-owned.
    */
-  ignoreFileBase?: BuildOutputPolicyIgnoreFileBase
+  ignoreFileBase: z
+    .enum(["outputDirectory", "projectRoot"])
+    .default("outputDirectory"),
 
   /**
    * Policy rules to apply to files in the output directory.
    */
-  rules: readonly BuildOutputPolicyRule[]
-}
+  rules: z
+    .array(BuildOutputPolicyRuleSchema)
+    .min(1, "declare at least one rule")
+    .readonly()
+})
+
+type BuildOutputPolicyRule = z.input<typeof BuildOutputPolicyRuleSchema>
+type BuildOutputPolicyCheckInput = z.input<
+  typeof BuildOutputPolicyCheckInputSchema
+>
+type BuildOutputPolicy = z.output<typeof BuildOutputPolicyCheckInputSchema>
 
 /**
  * Applies simple path policy rules to build artifacts.
  *
- * This check gives app profiles a low-friction place to add deploy artifact
- * rules without creating a new check class for every one-off generated file.
+ * This check gives a project a low-friction place to add deploy artifact
+ * rules without writing a new check class for every one-off generated file.
  */
-class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
-  readonly name = "build-output-policy"
+class BuildOutputPolicyCheck extends DistCheck<BuildOutputPolicy> {
+  readonly name = BUILD_OUTPUT_POLICY_CHECK_NAME
 
-  run(context: SanityRunContext): SanityCheckResult {
-    const directory = path.resolve(context.appRoot, this.input.directory)
+  constructor(input: BuildOutputPolicyCheckInput) {
+    super(
+      DistCheck.parseInput(
+        BUILD_OUTPUT_POLICY_CHECK_NAME,
+        BuildOutputPolicyCheckInputSchema,
+        input
+      )
+    )
+  }
+
+  run(context: DistRunContext): DistCheckResult {
+    const directory = path.resolve(context.projectRoot, this.input.directory)
 
     if (!pathExists(directory)) {
       return this.createResult([
@@ -99,13 +119,8 @@ class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
       ])
     }
 
-    const findings: SanityFinding[] = []
-    const ignoreFilePath = this.input.ignoreFile
-      ? path.resolve(
-          getIgnoreFileBasePath(context, directory, this.input.ignoreFileBase),
-          this.input.ignoreFile
-        )
-      : undefined
+    const findings: DistFinding[] = []
+    const ignoreFilePath = this.resolveIgnoreFilePath(context, directory)
     const ignoredPaths = ignoreFilePath
       ? readIgnoreFilePaths(ignoreFilePath)
       : new Set<string>()
@@ -114,53 +129,59 @@ class BuildOutputPolicyCheck extends SanityCheck<BuildOutputPolicyCheckInput> {
       const relativePath = getRelativePath(directory, filePath)
 
       for (const rule of this.input.rules) {
-        const policyPath = normalizePolicyPath(rule.path)
-
-        if (!matchesGlob(relativePath, policyPath)) {
+        if (!matchesGlob(relativePath, normalizePolicyPath(rule.path))) {
           continue
         }
 
-        if (ignoreFilePath && pathIsIgnored(relativePath, ignoredPaths)) {
+        if (!ignoreFilePath) {
+          findings.push({
+            code: rule.code,
+            filePath,
+            message: rule.message,
+            severity: rule.severity
+          })
+          continue
+        }
+
+        if (pathIsIgnored(relativePath, ignoredPaths)) {
           continue
         }
 
         findings.push({
           code: rule.code,
-          details: getFindingDetails(context, ignoreFilePath, relativePath),
+          details: [
+            `Missing ignore entry: ${relativePath}`,
+            `Ignore file: ${getRelativePath(context.projectRoot, ignoreFilePath)}`
+          ],
           filePath,
           message: rule.message,
-          severity: ignoreFilePath ? "error" : (rule.severity ?? "warning")
+          severity: "error"
         })
       }
     }
 
     return this.createResult(findings)
   }
-}
 
-function getIgnoreFileBasePath(
-  context: SanityRunContext,
-  directory: string,
-  ignoreFileBase: BuildOutputPolicyIgnoreFileBase | undefined
-): string {
-  return ignoreFileBase === "appRoot" ? context.appRoot : directory
-}
+  private resolveIgnoreFilePath(
+    context: DistRunContext,
+    directory: string
+  ): string | undefined {
+    const { ignoreFile, ignoreFileBase } = this.input
 
-function getFindingDetails(
-  context: SanityRunContext,
-  ignoreFilePath: string | undefined,
-  policyPath: string
-): string[] | undefined {
-  if (!ignoreFilePath) {
-    return undefined
+    if (ignoreFile === undefined) return undefined
+
+    return path.resolve(
+      ignoreFileBase === "projectRoot" ? context.projectRoot : directory,
+      ignoreFile
+    )
   }
-
-  return [
-    `Missing ignore entry: ${policyPath}`,
-    `Ignore file: ${getRelativePath(context.workspaceRoot, ignoreFilePath)}`
-  ]
 }
 
+/**
+ * Entries of an ignore file, one per line. A missing file holds none, so
+ * every governed file is reported until the file exists and lists it.
+ */
 function readIgnoreFilePaths(ignoreFilePath: string): Set<string> {
   if (!pathExists(ignoreFilePath)) {
     return new Set()
@@ -208,9 +229,5 @@ function normalizePolicyPath(filePath: string): string {
     .replace(/^\/+/, "")
 }
 
-export type {
-  BuildOutputPolicyCheckInput,
-  BuildOutputPolicyIgnoreFileBase,
-  BuildOutputPolicyRule
-}
+export type { BuildOutputPolicyCheckInput, BuildOutputPolicyRule }
 export { BuildOutputPolicyCheck }

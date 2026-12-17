@@ -1,15 +1,17 @@
 /**
- * Severity levels understood by the sanity result model.
+ * Severity levels a finding can carry. Only `error` fails a run.
  */
-type SanityFindingSeverity = "error" | "warning" | "info"
+const DIST_FINDING_SEVERITIES = ["error", "warning", "info"] as const
+
+type DistFindingSeverity = (typeof DIST_FINDING_SEVERITIES)[number]
 
 /**
- * One actionable observation emitted by a sanity check.
+ * One actionable observation emitted by a check.
  *
- * `message` should be safe for logs. Secret-scanning findings must never put
- * raw secret values here or in `details`.
+ * `message` and `details` are printed to logs, so a secret-scanning finding
+ * must never put a raw secret value in either.
  */
-type SanityFinding = {
+type DistFinding = {
   /**
    * Stable machine-readable code for filtering and tests.
    */
@@ -31,57 +33,47 @@ type SanityFinding = {
   message: string
 
   /**
-   * Whether the finding fails the CLI, warns only, or is informational.
+   * Whether the finding fails the run, warns only, or is informational.
    */
-  severity: SanityFindingSeverity
+  severity: DistFindingSeverity
 }
 
-type SanityCheckResult = {
+type DistCheckResult = {
   /**
-   * Check name, copied from `SanityCheck.name`.
+   * Check name, copied from `DistCheck.name`.
    */
   checkName: string
 
   /**
-   * Runtime in milliseconds, added by `SanityApp.run`.
+   * Runtime in milliseconds, added by `DistCheckRunner.run`.
    */
   durationMs?: number
 
   /**
    * Findings emitted by the check. Empty means the check passed cleanly.
    */
-  findings: readonly SanityFinding[]
+  findings: readonly DistFinding[]
 }
 
-type SanityAppResult = {
+type DistRunResult = {
   /**
-   * App profile name.
+   * Check results, in the order the config declares the checks.
    */
-  appName: string
-
-  /**
-   * Ordered check results.
-   */
-  checkResults: readonly SanityCheckResult[]
+  checkResults: readonly DistCheckResult[]
 }
 
 function getFindingsBySeverity(
-  result: SanityAppResult,
-  severity: SanityFindingSeverity
-): SanityFinding[] {
+  result: DistRunResult,
+  severity: DistFindingSeverity
+): DistFinding[] {
   return result.checkResults.flatMap((checkResult) =>
     checkResult.findings.filter((finding) => finding.severity === severity)
   )
 }
 
-function hasErrorFindings(result: SanityAppResult): boolean {
+function hasErrorFindings(result: DistRunResult): boolean {
   return getFindingsBySeverity(result, "error").length > 0
 }
 
-export type {
-  SanityAppResult,
-  SanityCheckResult,
-  SanityFinding,
-  SanityFindingSeverity
-}
-export { getFindingsBySeverity, hasErrorFindings }
+export type { DistCheckResult, DistFinding, DistFindingSeverity, DistRunResult }
+export { DIST_FINDING_SEVERITIES, getFindingsBySeverity, hasErrorFindings }

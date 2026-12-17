@@ -1,6 +1,6 @@
-import path from "path"
+import { getRelativePath } from "./files"
 
-import type { SanityFinding } from "./result"
+import type { DistFinding } from "./result"
 
 function formatDuration(durationMs: number): string {
   if (durationMs < 1000) return `${durationMs}ms`
@@ -10,16 +10,16 @@ function formatDuration(durationMs: number): string {
 /**
  * Formats a finding for the console.
  *
- * File paths are printed relative to the workspace root so local and CI output
+ * File paths are printed relative to the project root so local and CI output
  * remain comparable even when absolute checkout paths differ.
  */
 function formatFinding(
-  workspaceRoot: string,
+  projectRoot: string,
   checkName: string,
-  finding: SanityFinding
+  finding: DistFinding
 ): string {
   const location = finding.filePath
-    ? ` (${path.relative(workspaceRoot, finding.filePath)})`
+    ? ` (${getRelativePath(projectRoot, finding.filePath)})`
     : ""
   const code = finding.code ? ` ${finding.code}` : ""
   const details =

@@ -11,22 +11,31 @@ describe("formatDuration", () => {
 })
 
 describe("formatFinding", () => {
-  it("formats finding code, workspace-relative path, and details", () => {
-    const workspaceRoot = path.join(path.sep, "repo")
+  const projectRoot = path.join(path.sep, "repo", "apps", "web")
 
+  it("formats finding code, project-relative path, and details", () => {
     expect(
-      formatFinding(workspaceRoot, "client-secret-scan", {
+      formatFinding(projectRoot, "client-secret-scan", {
         code: "CLIENT_SECRET_NAME_FOUND",
         details: ["Secret definition: .dev.vars"],
-        filePath: path.join(workspaceRoot, "apps", "platform", "build", "entry.js"),
-        message: "Client bundle references blocked secret name WORKOS_API_KEY.",
+        filePath: path.join(projectRoot, "build", "client", "entry.js"),
+        message: "Client bundle references blocked secret name API_KEY.",
         severity: "error"
       })
     ).toBe(
       [
-        "[client-secret-scan] CLIENT_SECRET_NAME_FOUND Client bundle references blocked secret name WORKOS_API_KEY. (apps/platform/build/entry.js)",
+        "[client-secret-scan] CLIENT_SECRET_NAME_FOUND Client bundle references blocked secret name API_KEY. (build/client/entry.js)",
         "  - Secret definition: .dev.vars"
       ].join("\n")
     )
+  })
+
+  it("formats a finding that has no code, file, or details", () => {
+    expect(
+      formatFinding(projectRoot, "module-cycle", {
+        message: "Built module graph contains a static import cycle.",
+        severity: "error"
+      })
+    ).toBe("[module-cycle] Built module graph contains a static import cycle.")
   })
 })

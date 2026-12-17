@@ -1,32 +1,61 @@
 {
-  "name": "@workspace/sanity-config",
-  "version": "1.0.0",
-  "private": true,
-  "main": "src/index.ts",
+  "name": "distcheck",
+  "version": "0.1.0",
+  "description": "Checks a build before it deploys. Fails on server secrets in client files, source maps, import cycles, and files that must not ship.",
+  "keywords": [
+    "build",
+    "bundle",
+    "ci",
+    "cloudflare-workers",
+    "deploy",
+    "dotenv",
+    "secrets",
+    "source-maps"
+  ],
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "bin": {
-    "deploy-sanity": "./bin/deploy-sanity.js"
+    "distcheck": "./bin/distcheck.js"
   },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@11.17.0",
   "scripts": {
-    "build": "tsc",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",
-    "prepare": "pnpm run build",
-    "test:unit": "vitest run --project unit"
+    "prepack": "pnpm run build",
+    "test:e2e": "pnpm run build && vitest run --project e2e",
+    "test:unit": "vitest run --project unit",
+    "types:check": "tsc --noEmit"
   },
   "dependencies": {
-    "@workspace/typescript-config": "workspace:*",
-    "@types/node": "catalog:",
-    "commander": "catalog:",
-    "@typescript/native": "catalog:",
-    "typescript": "catalog:"
+    "commander": "^15.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@workspace/eslint-config": "workspace:*",
-    "@workspace/vitest-config": "workspace:*",
-    "@vitest/coverage-istanbul": "catalog:",
-    "eslint": "catalog:",
-    "vitest": "catalog:"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-jsdoc": "^65.8.0",
+    "prettier": "^3.9.5",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.64.0",
+    "vitest": "^5.1.2"
   }
 }
